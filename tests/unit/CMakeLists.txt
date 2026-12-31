@@ -1,5 +1,6 @@
-add_executable(zerometal_unit_tests cli_test.cpp version_test.cpp)
-target_link_libraries(zerometal_unit_tests PRIVATE zerometal_cli_lib zerometal_warnings GTest::gtest_main)
+add_executable(zerometal_unit_tests can_frame_test.cpp cli_test.cpp in_memory_transport_test.cpp version_test.cpp)
+target_link_libraries(zerometal_unit_tests PRIVATE zerometal::transport zerometal_cli_lib zerometal_warnings
+                                                   GTest::gtest_main)
 target_compile_definitions(zerometal_unit_tests PRIVATE ZEROMETAL_EXPECTED_VERSION="${PROJECT_VERSION}")
 zerometal_enable_static_analysis(zerometal_unit_tests)
 

@@ -1,6 +1,6 @@
 # Architecture
 
-This describes the intended design. Only the version library and CLI entry point exist today.
+This describes the intended design. The table below shows what exists today.
 
 ## Processes
 
@@ -17,9 +17,9 @@ from a peer.
 
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
-| Core          | `src/core`           | Version, shared value types, clock interface        | Version only |
+| Core          | `src/core`           | Version, shared value types, clock interface        | Version and CAN frame |
 | CLI           | `cli`                | Command-line front end                              | `--version`, `--help` |
-| Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Planned |
+| Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Interface and in-memory |
 | ECU SDK       | `src/ecu`            | Lifecycle, periodic execution, heartbeats           | Planned |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Planned |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Planned |
@@ -46,7 +46,8 @@ Controller logic depends on the transport interface, never on SocketCAN headers.
 
 The interface carries classic CAN frames (11-bit identifier, up to 8 bytes) with a bounded receive
 queue and an explicit overflow count. CAN FD and extended identifiers are out of scope until a use
-needs them. Communication faults are injected by a decorator that wraps another transport and drops,
+needs them. Sending and receiving never block. A full queue discards the newest frame, and a sender
+does not receive its own frames. Communication faults are injected by a decorator that wraps another transport and drops,
 delays or corrupts frames, so controller code is unaware of them.
 
 ## Time and determinism

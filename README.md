@@ -5,9 +5,9 @@ Real controllers. Virtual hardware.
 ZeroMetal is a development and testing environment for distributed embedded systems that needs no
 physical hardware. It is initially aimed at automotive electronic control units (ECUs).
 
-**Status: foundation only.** The repository contains the build system, test infrastructure, CI and a
-command-line executable that reports its version. No ECU, transport, supervisor or fault injection
-code exists yet. The [roadmap](docs/roadmap.md) describes what comes next.
+**Status: early development.** The repository contains a CAN frame type, a transport interface with
+an in-memory implementation, and a command-line executable that reports its version. No SocketCAN,
+ECU, supervisor or fault injection code exists yet. The [roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem
 

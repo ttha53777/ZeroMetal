@@ -1,0 +1,8 @@
+---
+# GoogleTest assertion macros are not understood by the optional-access check and inflate the
+# measured complexity of short tests.
+InheritParentConfig: true
+Checks: >
+  -bugprone-unchecked-optional-access,
+  -readability-function-cognitive-complexity
+...

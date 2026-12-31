@@ -1,6 +1,6 @@
 # Roadmap
 
-Nothing below is implemented yet.
+Milestone 1 is in progress: item 1 of its work list is implemented. Nothing else below is.
 
 ## Milestone 1: detect a lost controller
 
