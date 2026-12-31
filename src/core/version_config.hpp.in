@@ -1,0 +1,9 @@
+#pragma once
+
+#include <string_view>
+
+namespace zerometal::detail {
+
+inline constexpr std::string_view configured_version = "@PROJECT_VERSION@";
+
+}  // namespace zerometal::detail
