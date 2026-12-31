@@ -1,0 +1,87 @@
+# ZeroMetal
+
+Real controllers. Virtual hardware.
+
+ZeroMetal is a development and testing environment for distributed embedded systems that needs no
+physical hardware. It is initially aimed at automotive electronic control units (ECUs).
+
+**Status: foundation only.** The repository contains the build system, test infrastructure, CI and a
+command-line executable that reports its version. No ECU, transport, supervisor or fault injection
+code exists yet. The [roadmap](docs/roadmap.md) describes what comes next.
+
+## Problem
+
+Software for a braking or propulsion controller only shows many of its failure modes when it runs
+next to other controllers on a shared network: a peer stops responding, a message arrives late, a
+sensor value goes stale. Reproducing these on a bench needs hardware that is scarce, shared between
+developers and awkward to use in CI.
+
+Running each controller as a Linux process on a virtual CAN bus makes the same scenarios available
+on a laptop and on a CI runner, where they can be scripted and repeated. It does not replace testing
+on the target hardware: timing, drivers, peripherals and electrical behaviour are not reproduced.
+
+## Intended architecture
+
+```mermaid
+flowchart TB
+    CLI[zerometal CLI] --> RT[Runtime: launches and supervises processes]
+    RT --> P[Propulsion ECU]
+    RT --> B[Braking ECU]
+    RT --> S[Safety ECU]
+    P <--> BUS[(Virtual CAN bus)]
+    B <--> BUS
+    S <--> BUS
+```
+
+Controllers are separate processes written against a small ECU SDK, and reach the network only
+through a transport interface (SocketCAN, or in-memory for unit tests). See
+[docs/architecture.md](docs/architecture.md). Everything in this diagram except the CLI executable
+is planned.
+
+## Build and test
+
+With Docker (macOS or Linux):
+
+```bash
+scripts/dev.sh cmake --workflow --preset debug                        # configure, build, test
+scripts/dev.sh ./build/Linux/debug/cli/zerometal --version
+scripts/dev.sh scripts/check.sh                                       # everything CI checks except vcan
+```
+
+On Linux without Docker (Ubuntu 24.04):
+
+```bash
+sudo scripts/install-deps.sh
+cmake --workflow --preset debug
+./build/Linux/debug/cli/zerometal --version
+```
+
+The first configure downloads GoogleTest. Other presets are `release`, `asan-ubsan`, `tsan` and
+`tidy`. See [docs/development.md](docs/development.md) for details, including the Linux VM needed
+for virtual CAN on macOS.
+
+## Known limitations
+
+- Docker Desktop's Linux kernel is built without CAN support. SocketCAN work on macOS needs a Linux
+  VM; a [Lima configuration](scripts/lima/zerometal-dev.yaml) is provided.
+- ZeroMetal targets a general-purpose Linux kernel and makes no hard real-time guarantee.
+- It is a simulation and test tool. It is not certified and must not control a vehicle.
+- Native macOS builds are limited to the portable code. AddressSanitizer and ThreadSanitizer are
+  supported on Linux only.
+
+## Roadmap
+
+1. Three virtual ECUs on a virtual CAN bus, heartbeat monitoring, a safety state machine and
+   process-kill fault injection.
+2. Configuration-driven topologies and more fault types.
+3. Tracing, scenario recording and deterministic replay.
+
+Details are in [docs/roadmap.md](docs/roadmap.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

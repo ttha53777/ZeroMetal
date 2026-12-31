@@ -1,0 +1,84 @@
+# Roadmap
+
+Nothing below is implemented yet.
+
+## Milestone 1: detect a lost controller
+
+**Outcome:** killing the braking ECU process causes the safety ECU to detect the loss and publish a
+simulated safe-state request.
+
+### Scope
+
+- Three executables: propulsion, braking, safety. The topology is compiled in.
+- `zerometal boot` runs the system in the foreground until interrupted or `--duration` elapses.
+- `--fault crash:<ecu>@<time>` sends `SIGKILL`; `--fault mute:<ecu>@<time>` drops that ECU's
+  outgoing frames while the process keeps running.
+- `zerometal status` listens to the bus and reports the last heartbeat and state of each ECU.
+
+Deferred: YAML configuration (it needs a parser dependency), control of an already running system,
+`inspect`, `trace`, record and replay.
+
+### Protocol and timing
+
+| CAN ID  | Message              | Sender     |
+|---------|----------------------|------------|
+| `0x010` | Safe-state request   | safety     |
+| `0x101` | Heartbeat            | safety     |
+| `0x102` | Heartbeat            | braking    |
+| `0x103` | Heartbeat            | propulsion |
+
+Lower identifiers win arbitration on a physical bus. A heartbeat carries the sender's state and a
+sequence counter.
+
+Initial targets, to be revised once measured: control period 10 ms, heartbeat period 20 ms,
+heartbeat timeout 60 ms, startup timeout 500 ms.
+
+### Safety states
+
+```mermaid
+stateDiagram-v2
+    [*] --> Init
+    Init --> Nominal: all ECUs heard
+    Init --> SafeStateRequested: startup timeout
+    Nominal --> SafeStateRequested: heartbeat timeout
+    SafeStateRequested --> SafeStateRequested: latched until restart
+```
+
+### Work in order
+
+1. CAN frame type, transport interface and in-memory transport, with unit tests.
+2. Clock interface, simulated clock and safety state machine, with unit tests for every transition
+   and the timeout boundaries.
+3. SocketCAN transport with an RAII socket, and a `vcan` integration test.
+4. ECU SDK: periodic loop, heartbeat, clean shutdown on `SIGTERM`; then the three executables.
+5. Runtime: `posix_spawn`, reaping with `waitpid`, shutdown with escalation to `SIGKILL`, no
+   orphaned children if the runtime dies.
+6. `boot` and `status`, then crash and mute faults.
+7. End-to-end test of the milestone outcome, run in CI on `vcan`.
+8. Measurements (below).
+
+If the day runs short, items 1 to 7 are the milestone and measurements follow.
+
+### Acceptance
+
+- The crash and mute scenarios both end in a safe-state request.
+- A fault-free run of at least 30 seconds produces no request.
+- Unit tests pass under AddressSanitizer, UndefinedBehaviorSanitizer and ThreadSanitizer.
+- No child processes remain after shutdown.
+
+### Measurements
+
+Each reported with p50, p99, maximum, sample count, kernel, hardware or VM and build type:
+
+- Message latency: send timestamp to receive on the peer, same host monotonic clock.
+- Scheduling jitter: actual wake time minus scheduled wake time.
+- Fault detection latency: fault injection to safe-state request.
+
+## Milestone 2: configurable scenarios
+
+Vehicle configuration files, custom controllers by path, delayed, dropped and malformed frames,
+stale sensor values, deadline violations, `inspect` and control of a running system.
+
+## Milestone 3: observability and replay
+
+Structured event log, message tracing, execution timing, scenario recording and deterministic replay.
