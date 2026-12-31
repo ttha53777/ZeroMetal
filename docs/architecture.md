@@ -17,11 +17,11 @@ from a peer.
 
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
-| Core          | `src/core`           | Version, shared value types, clock interface        | Version and CAN frame |
+| Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
 | CLI           | `cli`                | Command-line front end                              | `--version`, `--help` |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Interface and in-memory |
 | ECU SDK       | `src/ecu`            | Lifecycle, periodic execution, heartbeats           | Planned |
-| Safety        | `src/safety`         | Health monitoring and the safety state machine      | Planned |
+| Safety        | `src/safety`         | Health monitoring and the safety state machine      | State machine only |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Planned |
 | Fault         | `src/fault`          | Scripted failures                                   | Planned |
 | Observability | `src/observability`  | Structured events, traces, timing, recording        | Planned |
@@ -63,7 +63,7 @@ feeds a recorded event sequence into the deterministic configuration.
 ## Safety supervision
 
 The safety ECU is an ordinary ECU whose application is the health monitor and state machine. Its
-state machine is a pure function of state, event and time, testable without processes or sockets.
+state machine is a pure function of state, event and time, testable without processes or sockets. It lives in its own library, which depends only on core.
 Because it can fail too, the other ECUs monitor its heartbeat and enter their own safe state when it
 stops. This models the behaviour for testing; it is not a safety mechanism.
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Milestone 1 is in progress: item 1 of its work list is implemented. Nothing else below is.
+Milestone 1 is in progress: items 1 and 2 of its work list are implemented. Nothing else below is.
 
 ## Milestone 1: detect a lost controller
 
@@ -38,11 +38,15 @@ heartbeat timeout 60 ms, startup timeout 500 ms.
 ```mermaid
 stateDiagram-v2
     [*] --> Init
-    Init --> Nominal: all ECUs heard
+    Init --> Nominal: all ECUs alive
     Init --> SafeStateRequested: startup timeout
     Nominal --> SafeStateRequested: heartbeat timeout
     SafeStateRequested --> SafeStateRequested: latched until restart
 ```
+
+An ECU is alive while its last heartbeat is more recent than the heartbeat timeout. One that falls
+silent during startup must be heard again before the state becomes nominal. A timeout expires when
+the elapsed time reaches it, and a late heartbeat does not undo it.
 
 ### Work in order
 

@@ -1,6 +1,6 @@
 configure_file(core/version_config.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/zerometal/version_config.hpp" @ONLY)
 
-add_library(zerometal_core core/can_frame.cpp core/version.cpp)
+add_library(zerometal_core core/can_frame.cpp core/simulated_clock.cpp core/version.cpp)
 add_library(zerometal::core ALIAS zerometal_core)
 
 target_include_directories(
@@ -19,3 +19,12 @@ target_link_libraries(
   PUBLIC zerometal::core
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_transport)
+
+add_library(zerometal_safety safety/safety_state_machine.cpp)
+add_library(zerometal::safety ALIAS zerometal_safety)
+
+target_link_libraries(
+  zerometal_safety
+  PUBLIC zerometal::core
+  PRIVATE zerometal_warnings)
+zerometal_enable_static_analysis(zerometal_safety)
