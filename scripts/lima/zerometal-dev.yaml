@@ -1,0 +1,18 @@
+# Lima VM (Ubuntu 24.04) with a kernel that supports SocketCAN. From the repository root:
+#   limactl start --name=zerometal --mount-only "$PWD" scripts/lima/zerometal-dev.yaml
+# The repository is mounted read-only; build inside the VM's own disk.
+minimumLimaVersion: "2.0.0"
+base: template:_images/ubuntu-24.04
+cpus: 4
+memory: 3GiB
+disk: 20GiB
+containerd:
+  system: false
+  user: false
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -eux
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-modules-extra-$(uname -r)"

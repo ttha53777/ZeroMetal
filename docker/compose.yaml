@@ -1,0 +1,18 @@
+name: zerometal
+
+services:
+  dev:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        UID: ${ZEROMETAL_UID:-1000}
+        GID: ${ZEROMETAL_GID:-1000}
+    image: zerometal-dev
+    volumes:
+      - ..:/workspace
+      # Build trees stay in a volume: faster than the macOS bind mount and isolated from it.
+      - build:/workspace/build
+
+volumes:
+  build:
