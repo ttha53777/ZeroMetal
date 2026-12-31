@@ -71,5 +71,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # SocketCAN integration tests will depend on this; detect a runner image change early.
-      - run: sudo apt-get update && sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+      # Some runner kernels ship vcan in the base modules and have no "extra" package.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "no extra modules package"
       - run: sudo scripts/setup-vcan.sh
