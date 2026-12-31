@@ -1,0 +1,152 @@
+// Runs the three bundled controllers in one process on a simulated clock and in-memory bus.
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "actuator_controller.hpp"
+#include "safety_controller.hpp"
+#include "vehicle.hpp"
+#include "zerometal/ecu.hpp"
+#include "zerometal/in_memory_transport.hpp"
+#include "zerometal/simulated_clock.hpp"
+
+namespace {
+
+using namespace std::chrono_literals;
+using namespace zerometal;
+
+class Node {
+ public:
+  Node(InMemoryBus& bus, EcuId id, std::unique_ptr<Controller> controller)
+      : transport_{bus, 64}, controller_{std::move(controller)}, ecu_{id, *controller_, transport_, 2} {}
+
+  void run_cycle(TimePoint now) {
+    if (running_) {
+      ecu_.run_cycle(now);
+    }
+  }
+  void stop() { running_ = false; }
+  [[nodiscard]] EcuState state() const { return ecu_.state(); }
+
+ private:
+  InMemoryTransport transport_;
+  std::unique_ptr<Controller> controller_;
+  Ecu ecu_;
+  bool running_ = true;
+};
+
+class Vehicle {
+ public:
+  void run_for(Duration duration) {
+    const auto end = clock_.now() + duration;
+    while (clock_.now() < end) {
+      safety_.run_cycle(clock_.now());
+      braking_.run_cycle(clock_.now());
+      propulsion_.run_cycle(clock_.now());
+      while (const auto frame = observer_.receive()) {
+        trace_.emplace_back(clock_.now(), *frame);
+      }
+      clock_.advance(10ms);
+    }
+  }
+
+  /// The first safe-state request on the bus and when it was sent.
+  [[nodiscard]] std::optional<std::pair<TimePoint, SafeStateRequest>> first_request() const {
+    for (const auto& [time, frame] : trace_) {
+      if (const auto request = decode_safe_state_request(frame)) {
+        return std::pair{time, *request};
+      }
+    }
+    return std::nullopt;
+  }
+
+  [[nodiscard]] TimePoint now() const { return clock_.now(); }
+  [[nodiscard]] const auto& trace() const { return trace_; }
+  Node& safety() { return safety_; }
+  Node& braking() { return braking_; }
+  Node& propulsion() { return propulsion_; }
+
+ private:
+  static std::unique_ptr<Controller> make_actuator() {
+    return std::make_unique<ecus::ActuatorController>(ecus::safety_timeouts, TimePoint{});
+  }
+
+  SimulatedClock clock_;
+  InMemoryBus bus_;
+  InMemoryTransport observer_{bus_, 64};
+  Node safety_{
+      bus_, EcuId::safety,
+      std::make_unique<ecus::SafetyController>(ecus::monitored_ecus, ecus::safety_timeouts, TimePoint{})};
+  Node braking_{bus_, EcuId::braking, make_actuator()};
+  Node propulsion_{bus_, EcuId::propulsion, make_actuator()};
+  std::vector<std::pair<TimePoint, CanFrame>> trace_;
+};
+
+TEST(SimulatedVehicle, StaysOperationalWithoutFaults) {
+  Vehicle vehicle;
+  vehicle.run_for(60s);
+
+  EXPECT_EQ(vehicle.first_request(), std::nullopt);
+  EXPECT_EQ(vehicle.safety().state(), EcuState::operational);
+  EXPECT_EQ(vehicle.braking().state(), EcuState::operational);
+  EXPECT_EQ(vehicle.propulsion().state(), EcuState::operational);
+}
+
+TEST(SimulatedVehicle, LosingBrakingLeadsToSafeState) {
+  Vehicle vehicle;
+  vehicle.run_for(1s);
+  vehicle.braking().stop();
+  const auto stopped_at = vehicle.now();
+  vehicle.run_for(200ms);
+
+  const auto request = vehicle.first_request();
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->second,
+            (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+  EXPECT_LE(request->first - stopped_at, 70ms);
+  EXPECT_EQ(vehicle.safety().state(), EcuState::safe_state);
+  EXPECT_EQ(vehicle.propulsion().state(), EcuState::safe_state);
+}
+
+TEST(SimulatedVehicle, LosingSafetyEcuPutsTheOthersInSafeState) {
+  Vehicle vehicle;
+  vehicle.run_for(1s);
+  vehicle.safety().stop();
+  vehicle.run_for(200ms);
+
+  EXPECT_EQ(vehicle.first_request(), std::nullopt);
+  EXPECT_EQ(vehicle.braking().state(), EcuState::safe_state);
+  EXPECT_EQ(vehicle.propulsion().state(), EcuState::safe_state);
+}
+
+TEST(SimulatedVehicle, EcuMissingAtStartupLeadsToSafeState) {
+  Vehicle vehicle;
+  vehicle.propulsion().stop();
+  vehicle.run_for(600ms);
+
+  const auto request = vehicle.first_request();
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->first, TimePoint{500ms});
+  EXPECT_EQ(request->second,
+            (SafeStateRequest{.kind = SafetyFaultKind::startup_timeout, .ecu = EcuId::propulsion}));
+  EXPECT_EQ(vehicle.braking().state(), EcuState::safe_state);
+}
+
+TEST(SimulatedVehicle, RepeatsExactlyFromTheSameInputs) {
+  const auto run_scenario = [] {
+    Vehicle vehicle;
+    vehicle.run_for(300ms);
+    vehicle.propulsion().stop();
+    vehicle.run_for(300ms);
+    return vehicle.trace();
+  };
+
+  EXPECT_EQ(run_scenario(), run_scenario());
+}
+
+}  // namespace

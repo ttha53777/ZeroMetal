@@ -2,14 +2,18 @@ add_executable(
   zerometal_unit_tests
   can_frame_test.cpp
   cli_test.cpp
+  ecu_test.cpp
   file_descriptor_test.cpp
   in_memory_transport_test.cpp
+  periodic_schedule_test.cpp
+  protocol_test.cpp
   safety_state_machine_test.cpp
   simulated_clock_test.cpp
   version_test.cpp)
 target_link_libraries(
   zerometal_unit_tests
-  PRIVATE zerometal::safety
+  PRIVATE zerometal::ecu
+          zerometal::safety
           zerometal::transport
           zerometal_cli_lib
           zerometal_warnings

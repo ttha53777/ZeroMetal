@@ -7,6 +7,7 @@
 
 #include "zerometal/clock.hpp"
 #include "zerometal/ecu_id.hpp"
+#include "zerometal/safety_fault.hpp"
 
 namespace zerometal {
 
@@ -22,9 +23,7 @@ struct SafetyTimeouts {
 };
 
 struct SafetyFault {
-  enum class Kind : std::uint8_t { startup_timeout, heartbeat_timeout };
-
-  Kind kind;
+  SafetyFaultKind kind;
   EcuId ecu;  ///< An ECU never heard from if there is one, otherwise the one silent the longest.
   TimePoint detected_at;
 
@@ -61,7 +60,7 @@ class SafetyStateMachine {
   };
 
   [[nodiscard]] const Peer& most_overdue() const;
-  void request_safe_state(SafetyFault::Kind kind, TimePoint now);
+  void request_safe_state(SafetyFaultKind kind, TimePoint now);
 
   std::vector<Peer> peers_;
   SafetyTimeouts timeouts_;

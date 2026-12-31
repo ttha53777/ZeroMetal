@@ -26,6 +26,7 @@ include(StaticAnalysis)
 zerometal_enable_sanitizers("${ZEROMETAL_SANITIZERS}")
 
 add_subdirectory(src)
+add_subdirectory(ecus)
 add_subdirectory(cli)
 
 if(ZEROMETAL_BUILD_TESTS)

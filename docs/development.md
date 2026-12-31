@@ -76,6 +76,20 @@ interface does not survive a reboot. `limactl delete -f zerometal` removes the V
 
 `scripts/check.sh` writes into `build/`, so run it from a writable copy of the repository.
 
+## Running the ECUs
+
+On a system with a `vcan0` interface, start all three within the 500 ms startup timeout:
+
+```bash
+cd ~/build/debug/ecus
+./zerometal-safety vcan0 & ./zerometal-braking vcan0 & ./zerometal-propulsion vcan0 &
+pkill -KILL -f zerometal-braking    # the others report "safe state"
+pkill -f 'zerometal-(safety|propulsion)'
+```
+
+`candump vcan0` shows the heartbeats (`101` to `103`) and, after the kill, the safe-state request
+(`010`).
+
 ## Native macOS
 
 Install CMake and Ninja, then use `debug` or `release`. With Apple Clang 15 on macOS 26, programs

@@ -5,10 +5,10 @@ Real controllers. Virtual hardware.
 ZeroMetal is a development and testing environment for distributed embedded systems that needs no
 physical hardware. It is initially aimed at automotive electronic control units (ECUs).
 
-**Status: early development.** The repository contains a CAN frame type, in-memory and SocketCAN
-transports, a simulated clock, the safety state machine, and a command-line executable that reports
-its version. These are library components with tests: no ECU process, runtime or fault injection
-exists yet. The [roadmap](docs/roadmap.md) describes what comes next.
+**Status: early development.** Three virtual ECUs (braking, propulsion, safety) run as separate
+processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
+safe state. The ECUs are started by hand: there is no runtime, `boot` command or fault injection yet,
+and the braking and propulsion ECUs do not model an actuator. The [roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem
 
@@ -36,8 +36,8 @@ flowchart TB
 
 Controllers are separate processes written against a small ECU SDK, and reach the network only
 through a transport interface (SocketCAN, or in-memory for unit tests). See
-[docs/architecture.md](docs/architecture.md). Everything in this diagram except the CLI executable
-is planned.
+[docs/architecture.md](docs/architecture.md). The runtime in this diagram is
+planned, and the CLI only reports its version.
 
 ## Build and test
 
@@ -58,7 +58,7 @@ cmake --workflow --preset debug
 ```
 
 The first configure downloads GoogleTest. Other presets are `release`, `asan-ubsan`, `tsan` and
-`tidy`. See [docs/development.md](docs/development.md) for details, including the Linux VM needed
+`tidy`. See [docs/development.md](docs/development.md) for details, including how to run the ECUs and the Linux VM needed
 for virtual CAN on macOS.
 
 ## Known limitations

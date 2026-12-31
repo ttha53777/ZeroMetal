@@ -1,6 +1,6 @@
 # Roadmap
 
-Milestone 1 is in progress: items 1 to 3 of its work list are implemented. Nothing else below is.
+Milestone 1 is in progress: items 1 to 4 of its work list are implemented. Nothing else below is.
 
 ## Milestone 1: detect a lost controller
 
@@ -27,8 +27,10 @@ Deferred: YAML configuration (it needs a parser dependency), control of an alrea
 | `0x102` | Heartbeat            | braking    |
 | `0x103` | Heartbeat            | propulsion |
 
-Lower identifiers win arbitration on a physical bus. A heartbeat carries the sender's state and a
-sequence counter.
+Lower identifiers win arbitration on a physical bus. Both payloads are two bytes. A heartbeat carries
+the sender's state (0 starting, 1 operational, 2 safe state) and a sequence counter. A request carries
+the kind of fault (0 startup timeout, 1 heartbeat timeout) and the number of the ECU at fault, and is
+repeated every control cycle.
 
 Initial targets, to be revised once measured: control period 10 ms, heartbeat period 20 ms,
 heartbeat timeout 60 ms, startup timeout 500 ms.

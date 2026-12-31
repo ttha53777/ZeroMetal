@@ -47,12 +47,12 @@ SafetyState SafetyStateMachine::update(TimePoint now) {
   switch (state_) {
     case SafetyState::init:
       if (now - start_ >= timeouts_.startup) {
-        request_safe_state(SafetyFault::Kind::startup_timeout, now);
+        request_safe_state(SafetyFaultKind::startup_timeout, now);
       }
       break;
     case SafetyState::nominal:
       if (const auto& last = most_overdue().last_heartbeat; !last || now - *last >= timeouts_.heartbeat) {
-        request_safe_state(SafetyFault::Kind::heartbeat_timeout, now);
+        request_safe_state(SafetyFaultKind::heartbeat_timeout, now);
       }
       break;
     case SafetyState::safe_state_requested:
@@ -66,7 +66,7 @@ const SafetyStateMachine::Peer& SafetyStateMachine::most_overdue() const {
   return *std::ranges::min_element(peers_, {}, &Peer::last_heartbeat);
 }
 
-void SafetyStateMachine::request_safe_state(SafetyFault::Kind kind, TimePoint now) {
+void SafetyStateMachine::request_safe_state(SafetyFaultKind kind, TimePoint now) {
   fault_ = SafetyFault{.kind = kind, .ecu = most_overdue().ecu, .detected_at = now};
   state_ = SafetyState::safe_state_requested;
 }

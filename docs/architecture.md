@@ -20,8 +20,9 @@ from a peer.
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
 | CLI           | `cli`                | Command-line front end                              | `--version`, `--help` |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
-| ECU SDK       | `src/ecu`            | Lifecycle, periodic execution, heartbeats           | Planned |
-| Safety        | `src/safety`         | Health monitoring and the safety state machine      | State machine only |
+| ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
+| Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
+| Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Planned |
 | Fault         | `src/fault`          | Scripted failures                                   | Planned |
 | Observability | `src/observability`  | Structured events, traces, timing, recording        | Planned |
@@ -36,7 +37,8 @@ flowchart LR
     Runtime --> Observability
     ECU[ECU SDK] --> Transport --> Core
     ECU --> Observability --> Core
-    Safety --> ECU
+    ECUs[Bundled ECUs] --> ECU
+    ECUs --> Safety --> Core
     Fault --> Transport
 ```
 
@@ -53,6 +55,24 @@ the next send or receive.
 
 Communication faults are injected by a decorator that wraps another transport and drops,
 delays or corrupts frames, so controller code is unaware of them.
+
+## ECU SDK
+
+An ECU is a `Controller` with two callbacks: one per received frame, and one per control cycle that
+returns the state to publish. `Ecu` runs one cycle at a time: received frames, control, then the
+heartbeat if due. `ecu_main` wraps this in a process with a SocketCAN transport, a periodic loop and
+shutdown on `SIGTERM` or `SIGINT`. Tests drive the same controllers with a simulated clock instead.
+
+Cycles start on a fixed grid. After an overrun the next cycle runs at once and any others that were
+missed are skipped, not run in a burst. Missed deadlines are counted and printed on exit.
+
+A frame is timestamped when the controller's cycle reads it, not when it arrives. If the safety ECU
+is itself not scheduled for longer than the heartbeat timeout, it reports a lost peer even if
+heartbeats were waiting in its queue.
+
+The same happens when the whole machine pauses. In one observed run, a virtual machine competing with
+a container build stopped for about 270 ms, and every ECU entered the safe state with no fault
+injected. Missed deadlines in the exit message identify such runs.
 
 ## Time and determinism
 

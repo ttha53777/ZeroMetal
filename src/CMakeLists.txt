@@ -32,3 +32,15 @@ target_link_libraries(
   PUBLIC zerometal::core
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_safety)
+
+add_library(zerometal_ecu ecu/ecu.cpp ecu/periodic_schedule.cpp ecu/protocol.cpp)
+add_library(zerometal::ecu ALIAS zerometal_ecu)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(zerometal_ecu PRIVATE ecu/ecu_main.cpp)
+endif()
+target_link_libraries(
+  zerometal_ecu
+  PUBLIC zerometal::transport
+  PRIVATE zerometal_warnings)
+zerometal_enable_static_analysis(zerometal_ecu)

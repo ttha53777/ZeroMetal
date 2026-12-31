@@ -15,6 +15,7 @@ namespace {
 using namespace std::chrono_literals;
 using zerometal::EcuId;
 using zerometal::SafetyFault;
+using zerometal::SafetyFaultKind;
 using zerometal::SafetyState;
 using zerometal::SafetyStateMachine;
 using zerometal::SafetyTimeouts;
@@ -56,7 +57,7 @@ TEST(SafetyStateMachine, StartupTimeoutExpiresExactlyAtLimitFromStart) {
 
   EXPECT_EQ(machine.update(start + 500ms - 1ns), SafetyState::init);
   EXPECT_EQ(machine.update(start + 500ms), SafetyState::safe_state_requested);
-  EXPECT_EQ(machine.fault(), (SafetyFault{.kind = SafetyFault::Kind::startup_timeout,
+  EXPECT_EQ(machine.fault(), (SafetyFault{.kind = SafetyFaultKind::startup_timeout,
                                           .ecu = EcuId::propulsion,
                                           .detected_at = start + 500ms}));
 }
@@ -82,7 +83,7 @@ TEST(SafetyStateMachine, HeartbeatTimeoutExpiresExactlyAtLimit) {
 
   EXPECT_EQ(machine.update(TimePoint{60ms - 1ns}), SafetyState::nominal);
   EXPECT_EQ(machine.update(TimePoint{60ms}), SafetyState::safe_state_requested);
-  EXPECT_EQ(machine.fault(), (SafetyFault{.kind = SafetyFault::Kind::heartbeat_timeout,
+  EXPECT_EQ(machine.fault(), (SafetyFault{.kind = SafetyFaultKind::heartbeat_timeout,
                                           .ecu = EcuId::braking,
                                           .detected_at = TimePoint{60ms}}));
 }
@@ -144,7 +145,7 @@ TEST(SafetyStateMachine, StaysNominalWithPeriodicHeartbeatsUntilOneStops) {
     machine.on_heartbeat(EcuId::propulsion, clock.now());
   }
 
-  EXPECT_EQ(machine.fault(), (SafetyFault{.kind = SafetyFault::Kind::heartbeat_timeout,
+  EXPECT_EQ(machine.fault(), (SafetyFault{.kind = SafetyFaultKind::heartbeat_timeout,
                                           .ecu = EcuId::braking,
                                           .detected_at = last_braking_heartbeat + 60ms}));
 }
