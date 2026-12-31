@@ -1,6 +1,6 @@
 configure_file(core/version_config.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/zerometal/version_config.hpp" @ONLY)
 
-add_library(zerometal_core core/can_frame.cpp core/simulated_clock.cpp core/version.cpp)
+add_library(zerometal_core core/can_frame.cpp core/file_descriptor.cpp core/simulated_clock.cpp core/version.cpp)
 add_library(zerometal::core ALIAS zerometal_core)
 
 target_include_directories(
@@ -13,6 +13,10 @@ zerometal_enable_static_analysis(zerometal_core)
 
 add_library(zerometal_transport transport/in_memory_transport.cpp)
 add_library(zerometal::transport ALIAS zerometal_transport)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(zerometal_transport PRIVATE transport/socketcan_transport.cpp)
+endif()
 
 target_link_libraries(
   zerometal_transport

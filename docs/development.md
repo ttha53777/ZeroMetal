@@ -62,6 +62,15 @@ cmake --build ~/build/debug
 ctest --test-dir ~/build/debug --output-on-failure
 ```
 
+The SocketCAN tests run only when `ZEROMETAL_TEST_CAN_INTERFACE` names an interface that is up;
+otherwise CTest reports them as skipped:
+
+```bash
+ZEROMETAL_TEST_CAN_INTERFACE=vcan0 ctest --test-dir ~/build/debug --output-on-failure
+```
+
+Use an interface that carries no other traffic, and a different one for each test run in progress.
+
 Check the bus with `candump vcan0` in one shell and `cansend vcan0 123#DEADBEEF` in another. The
 interface does not survive a reboot. `limactl delete -f zerometal` removes the VM.
 

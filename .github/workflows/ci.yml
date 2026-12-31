@@ -65,14 +65,17 @@ jobs:
       - run: cmake --workflow --preset tidy
 
   vcan:
-    name: virtual CAN available
+    name: SocketCAN on vcan
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      CXX: clang++-18
+      ZEROMETAL_TEST_CAN_INTERFACE: vcan0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # SocketCAN integration tests will depend on this; detect a runner image change early.
+      - run: sudo scripts/install-deps.sh
       # Some runner kernels ship vcan in the base modules and have no "extra" package.
       - run: |
-          sudo apt-get update
           sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "no extra modules package"
       - run: sudo scripts/setup-vcan.sh
+      - run: cmake --workflow --preset asan-ubsan

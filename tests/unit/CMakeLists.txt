@@ -2,6 +2,7 @@ add_executable(
   zerometal_unit_tests
   can_frame_test.cpp
   cli_test.cpp
+  file_descriptor_test.cpp
   in_memory_transport_test.cpp
   safety_state_machine_test.cpp
   simulated_clock_test.cpp
