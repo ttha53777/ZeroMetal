@@ -59,6 +59,15 @@ One run while the host also built the project in a container:
 | Scheduling jitter       |  1.558 |  2.685 |   8.531 |    2000 |
 | Fault detection latency | 62.479 | 78.989 |  79.761 |     200 |
 
+Version 0.1.0 on 2027-01-01, once, in a newly created virtual machine with the same configuration. No message was lost
+and no vehicle entered the safe state before its fault:
+
+| Measurement (ms)        |    p50 |    p99 |     max | samples |
+|-------------------------|--------|--------|---------|---------|
+| Message latency         |  0.004 |  0.038 |   3.696 |   10000 |
+| Scheduling jitter       |  1.557 |  4.947 |   8.451 |    2000 |
+| Fault detection latency | 61.735 | 78.936 |  81.236 |     200 |
+
 ## Reading the results
 
 Fault detection is dominated by the configured timing, not by the transport. The fault happens 0 to 20 ms

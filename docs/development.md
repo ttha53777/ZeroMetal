@@ -119,3 +119,11 @@ container for the sanitizer presets. A newer Apple toolchain may behave differen
 If a ThreadSanitizer binary aborts with `unexpected memory mapping`, the kernel's address
 randomization entropy is too high for the runtime. `sudo sysctl vm.mmap_rnd_bits=28` resolves it.
 CI does this.
+
+## Releasing
+
+1. Set the version in `CMakeLists.txt`, and add a section with the date to `CHANGELOG.md`.
+2. Follow the steps in the README on a newly created Ubuntu 24.04 machine, to find what it does not mention.
+3. Push to `main` and wait until CI has passed for that commit.
+4. Tag it and push the tag: `git tag -a v<version> -m "ZeroMetal <version>"`, `git push origin v<version>`.
+5. Create a GitHub release from the tag, with the section of the changelog as its text.

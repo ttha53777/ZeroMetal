@@ -74,6 +74,7 @@ On Ubuntu 24.04:
 ```bash
 sudo scripts/install-deps.sh
 cmake --workflow --preset debug          # configure, build, test
+sudo apt-get install -y "linux-modules-extra-$(uname -r)"   # virtual CAN, which cloud and VM kernels lack
 sudo scripts/setup-vcan.sh               # create vcan0
 export PATH="$PWD/build/Linux/debug/bin:$PATH"
 
@@ -89,7 +90,8 @@ On macOS, use the provided Linux VM: Docker Desktop has no CAN support, but can 
 
 ## Status and limits
 
-Early development. Everything described above works; the [roadmap](docs/roadmap.md) has the details.
+Early development: version 0.1.0 has everything described above, and interfaces can still change. See the
+[changelog](CHANGELOG.md) and the [roadmap](docs/roadmap.md).
 
 - The bundled ECUs exchange heartbeats and enter a simulated safe state. They do not model brakes or motors.
 - Linux gives no hard real-time guarantee, and drivers, peripherals and electrical behaviour are not simulated. Testing

@@ -1,0 +1,44 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org). Before 1.0.0, any minor version can change the command
+line, the file formats and the SDK.
+
+## 0.1.0 - 2027-01-01
+
+The first release. ZeroMetal runs the controllers of a vehicle as Linux processes on a virtual CAN bus, breaks them on
+purpose and records how the others react.
+
+### Running a vehicle
+
+- `boot` starts and supervises the ECUs. Safety, braking and propulsion ECUs exchange heartbeats and enter a
+  simulated safe state when one is lost.
+- JSON files describe vehicles with other ECUs, timeouts and faults.
+- `status`, `inspect`, `fault` and `shutdown` act on a running vehicle from another shell.
+
+### Faults
+
+- `crash`, `mute`, `freeze`, `drop`, `malform`, `delay` and `overrun`, planned or injected during a run.
+
+### Custom controllers
+
+- A C++20 SDK with the periodic loop, heartbeats, loss detection, detection of stale values and fault injection. A
+  controller runs live on SocketCAN or in one process on a simulated clock.
+- An example with a speed sensor and a cruise control, built as a separate project.
+
+### Observing and repeating a run
+
+- `boot --record` writes every frame in the format of `candump`, and `trace` prints frames with their meaning.
+- `boot --events` logs faults, state changes, missed deadlines, requests and exits as JSON Lines.
+- The start delay and duration of control cycles, as percentiles per ECU.
+- `boot --capture` and `replay` run one controller again on exactly what it received, and compare what it sends.
+
+### Known limitations
+
+- Running a vehicle needs Linux with SocketCAN. It is tested on Ubuntu 24.04, on x86-64 and ARM64. On macOS, use the
+  provided virtual machine; only the portable code builds natively.
+- There is no hard real-time guarantee. If the machine pauses for longer than a timeout, a vehicle can enter its safe
+  state without a fault.
+- The bundled ECUs do not model brakes or motors.
+- Classic CAN frames with 11-bit identifiers only.
+- There are no binary packages; build from source.
+- ZeroMetal is a test tool. It is not certified and must not control a vehicle.
