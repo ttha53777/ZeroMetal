@@ -4,51 +4,55 @@
 
 #include <chrono>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
 using namespace std::chrono_literals;
+using zerometal::Duration;
+using zerometal::FaultKind;
 using zerometal::cli::BootOptions;
-using zerometal::cli::Fault;
-using zerometal::cli::FaultKind;
+using zerometal::cli::EcuFault;
 using zerometal::cli::find_conflict;
-using zerometal::cli::parse_fault;
+using zerometal::cli::parse_ecu_fault;
 
-TEST(ParseFault, AcceptsCrashAndMute) {
-  EXPECT_EQ(parse_fault("crash:braking@2s"), (Fault{.kind = FaultKind::crash, .ecu = "braking", .time = 2s}));
-  EXPECT_EQ(parse_fault("mute:safety@500ms"),
-            (Fault{.kind = FaultKind::mute, .ecu = "safety", .time = 500ms}));
+TEST(ParseEcuFault, AcceptsFaultsOfKnownEcus) {
+  EXPECT_EQ(parse_ecu_fault("crash:braking@2s"),
+            (EcuFault{.ecu = "braking", .fault = {.kind = FaultKind::crash, .time = 2s}}));
+  EXPECT_EQ(parse_ecu_fault("drop:safety@500ms=30%"),
+            (EcuFault{.ecu = "safety", .fault = {.kind = FaultKind::drop, .time = 500ms, .percent = 30}}));
 }
 
-TEST(ParseFault, RejectsEverythingElse) {
+TEST(ParseEcuFault, RejectsEverythingElse) {
   for (const std::string_view text :
-       {"", "crash", "crash:braking", "crash@1s", "braking@1s", "crash@1s:braking", "delay:braking@1s",
-        "crash:steering@1s", "crash:@1s", "crash:braking@", "crash:braking@1", "crash:braking@1s@2s"}) {
-    EXPECT_EQ(parse_fault(text), std::nullopt) << text;
+       {"", "crash", "crash:braking", "crash@1s", "braking@1s", "crash@1s:braking", "melt:braking@1s",
+        "crash:steering@1s", "crash:@1s", "crash:braking@", "crash:braking@1s@2s", "drop:braking@1s"}) {
+    EXPECT_EQ(parse_ecu_fault(text), std::nullopt) << text;
   }
 }
 
+BootOptions options_with(const std::vector<std::string_view>& faults, std::optional<Duration> duration) {
+  BootOptions options{.interface = "vcan0", .duration = duration, .faults = {}};
+  for (const auto text : faults) {
+    options.faults.push_back(*parse_ecu_fault(text));
+  }
+  return options;
+}
+
 TEST(FindConflict, RequiresFaultsBeforeTheEndOfTheRun) {
-  BootOptions options{.interface = "vcan0", .duration = 1s, .faults = {*parse_fault("crash:braking@999ms")}};
-  EXPECT_EQ(find_conflict(options), std::nullopt);
-
-  options.duration = 999ms;
-  EXPECT_NE(find_conflict(options), std::nullopt);
-
-  options.duration.reset();
-  EXPECT_EQ(find_conflict(options), std::nullopt);
+  EXPECT_EQ(find_conflict(options_with({"crash:braking@999ms"}, 1s)), std::nullopt);
+  EXPECT_NE(find_conflict(options_with({"crash:braking@999ms"}, 999ms)), std::nullopt);
+  EXPECT_EQ(find_conflict(options_with({"crash:braking@999ms"}, std::nullopt)), std::nullopt);
 }
 
 TEST(FindConflict, RejectsTheSameFaultTwice) {
-  BootOptions options{.interface = "vcan0",
-                      .duration = std::nullopt,
-                      .faults = {*parse_fault("mute:braking@1s"), *parse_fault("crash:braking@2s"),
-                                 *parse_fault("mute:safety@1s")}};
-  EXPECT_EQ(find_conflict(options), std::nullopt);
-
-  options.faults.push_back(*parse_fault("mute:braking@3s"));
-  EXPECT_NE(find_conflict(options), std::nullopt);
+  EXPECT_EQ(
+      find_conflict(options_with({"mute:braking@1s", "crash:braking@2s", "mute:safety@1s"}, std::nullopt)),
+      std::nullopt);
+  EXPECT_NE(find_conflict(options_with({"drop:braking@1s=10%", "drop:braking@2s=20%"}, std::nullopt)),
+            std::nullopt);
 }
 
 }  // namespace

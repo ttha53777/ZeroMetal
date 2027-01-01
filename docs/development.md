@@ -73,6 +73,10 @@ Use an interface that carries no other traffic, and a different one for each tes
 The whole suite takes about 40 seconds, 30 of them in the fault-free run of the milestone test. To leave
 that one out, add `-E ThirtySeconds`.
 
+The tests that run ECU processes depend on timing and can fail if the machine pauses for long enough,
+which a virtual machine on a busy host does. Look for a large number of missed deadlines in the output, and
+repeat the test on an idle machine before suspecting the code.
+
 Check the bus with `candump vcan0` in one shell and `cansend vcan0 123#DEADBEEF` in another. The
 interface does not survive a reboot. `limactl delete -f zerometal` removes the VM.
 

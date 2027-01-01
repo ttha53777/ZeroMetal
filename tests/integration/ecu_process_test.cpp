@@ -58,17 +58,21 @@ TEST_F(EcuProcessTest, RejectsInvalidArguments) {
       {{.name = "option", .executable = ZEROMETAL_BRAKING_ECU, .arguments = {interface(), "--x", "1s"}},
        {.name = "time",
         .executable = ZEROMETAL_BRAKING_ECU,
-        .arguments = {interface(), "--mute-after", "soon"}}}};
+        .arguments = {interface(), "--fault", "mute@soon"}},
+       {.name = "crash",
+        .executable = ZEROMETAL_BRAKING_ECU,
+        .arguments = {interface(), "--fault", "crash@1s"}}}};
   std::vector<EcuExit> exits;
   ASSERT_TRUE(observe_until([&] {
     for (const auto& exit : runtime.poll()) {
       exits.push_back(exit);
     }
-    return exits.size() == 2;
+    return exits.size() == 3;
   }));
 
-  EXPECT_EQ(zerometal::testing::describe(exits),
-            (std::map<std::string, std::string>{{"option", "exit 2"}, {"time", "exit 2"}}));
+  EXPECT_EQ(
+      zerometal::testing::describe(exits),
+      (std::map<std::string, std::string>{{"option", "exit 2"}, {"time", "exit 2"}, {"crash", "exit 2"}}));
 }
 
 }  // namespace

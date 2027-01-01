@@ -23,10 +23,11 @@ using ControllerFactory = std::function<std::unique_ptr<Controller>(TimePoint st
 
 /// Implements main() for an ECU process on a SocketCAN interface. Available on Linux only.
 ///
-/// Arguments: `<can-interface> [--mute-after <time>]`. With `--mute-after`, every frame sent from that
-/// time after the start is discarded, without the controller noticing. Runs until SIGTERM or SIGINT, which
-/// take effect after the current cycle. Returns the exit status: 0 after a signal, 1 on a runtime error, 2 on
-/// wrong usage. Timing is best effort; missed deadlines are counted and reported on exit.
+/// Arguments: `<can-interface> [--fault <fault>]...`, where a fault is in the form accepted by
+/// parse_fault(), except a crash. It applies to outgoing frames without the controller noticing. Runs until
+/// SIGTERM or SIGINT, which take effect after the current cycle. Returns the exit status: 0 after a signal, 1
+/// on a runtime error, 2 on wrong usage. Timing is best effort; missed deadlines are counted and reported on
+/// exit.
 [[nodiscard]] int ecu_main(int argc, char** argv, const EcuOptions& options,
                            const ControllerFactory& make_controller);
 

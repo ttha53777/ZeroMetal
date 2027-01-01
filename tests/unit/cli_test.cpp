@@ -60,6 +60,7 @@ TEST(Cli, RejectsInvalidCommandLines) {
       {{"boot", "--interface", ""}, "missing value for --interface"},
       {{"boot", "--duration", "soon"}, "invalid duration: soon"},
       {{"boot", "--fault", "crash:steering@1s"}, "invalid fault: crash:steering@1s"},
+      {{"boot", "--fault", "drop:braking@1s"}, "invalid fault: drop:braking@1s"},
       {{"boot", "--fault", "mute:braking@1s", "--duration", "1s"},
        "invalid faults: the fault at 1s is not before the end of the run"},
       {{"status", "--fault", "crash:braking@1s"}, "unknown option: --fault"},

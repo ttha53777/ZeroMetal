@@ -24,7 +24,7 @@ target_link_libraries(
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_transport)
 
-add_library(zerometal_fault fault/faulty_transport.cpp)
+add_library(zerometal_fault fault/fault.cpp fault/faulty_transport.cpp)
 add_library(zerometal::fault ALIAS zerometal_fault)
 
 target_link_libraries(

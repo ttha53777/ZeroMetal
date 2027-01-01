@@ -3,7 +3,7 @@ add_library(zerometal_cli_lib boot_options.cpp cli.cpp vehicle_status.cpp)
 target_include_directories(zerometal_cli_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(
   zerometal_cli_lib
-  PUBLIC zerometal::ecu
+  PUBLIC zerometal::ecu zerometal::fault
   PRIVATE zerometal_ecus zerometal_warnings)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(zerometal_cli_lib PRIVATE boot.cpp status.cpp)

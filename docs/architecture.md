@@ -23,13 +23,13 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `boot` with crash and mute faults, `status` |
+| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status` |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
-| Fault         | `src/fault`          | Transport decorator that injects communication faults | Mute only |
+| Fault         | `src/fault`          | Fault descriptions; transport decorator that injects communication faults | Implemented |
 | Observability | `src/observability`  | Structured events, traces, timing, recording        | Planned |
 
 Directories are created when their first code lands.
@@ -80,16 +80,36 @@ the next send or receive.
 
 ## Fault injection
 
-`zerometal boot --fault <kind>:<ecu>@<time>` injects a fault at a time after the start, and can be
-repeated:
+`zerometal boot --fault <fault>` injects a fault into one ECU at a time after the start. It lasts until the
+end of the run. The option can be repeated, and faults of different kinds on one ECU combine.
 
-- `crash` kills the process with `SIGKILL`, at most about 10 ms late on an idle machine.
-- `mute` discards every frame the ECU sends from then on, while the process keeps running and receiving.
+| Fault                             | Effect                                                        |
+|-----------------------------------|---------------------------------------------------------------|
+| `crash:<ecu>@<time>`              | Kills the process with `SIGKILL`, up to about 10 ms late on an idle machine |
+| `mute:<ecu>@<time>`               | Discards every frame it sends                                 |
+| `drop:<ecu>@<time>=<percent>%`    | Discards that share of the frames it sends, chosen at random  |
+| `malform:<ecu>@<time>=<percent>%` | Removes the last data byte from that share of the frames      |
+| `delay:<ecu>@<time>=<duration>`   | Sends every frame that much later, in the same order          |
 
-`ecu_main` wraps the SocketCAN transport in a decorator, `FaultyTransport`, so controller code is unaware
-of the fault. `boot` passes the time of a mute to the ECU as `--mute-after`, which counts from the start
-of that process. Delayed, dropped and corrupted frames are planned as further faults of the same
-decorator.
+All but `crash` affect only outgoing frames: the process keeps running and receiving. `ecu_main` wraps the
+SocketCAN transport in a decorator, `FaultyTransport`, so controller code is unaware of the fault. `boot`
+passes these faults to the ECU as `--fault` arguments, whose times count from the start of that process.
+
+Random choices come from a generator with a fixed seed per ECU, so the n-th frame after a fault meets the
+same fate in every run. Repeating a run therefore does not try other patterns of loss. The run as a whole
+still varies, because scheduling does.
+
+`malform` models a faulty sender. It does not model corruption on the wire, which the checksum of a real CAN
+controller would detect. Up to 1024 delayed frames are held per ECU; beyond that the ECU sees a congested
+network. Frames still held when the ECU stops are lost.
+
+What the bundled ECUs notice follows from their 20 ms heartbeat period and 60 ms timeout:
+
+- A single lost or malformed heartbeat is tolerated. Two in a row leave a gap of 60 ms, which may or may not
+  reach the timeout depending on jitter; three in a row do.
+- A delay is noticed only when it begins, if the gap it opens reaches the timeout. Depending on where the
+  cycles of the two ECUs fall, that takes a delay of 30 to 50 ms. After that, late heartbeats arrive at the normal rate. Heartbeats carry no time, so a constant delay goes
+  unnoticed.
 
 ## ECU SDK
 
@@ -111,7 +131,8 @@ be noticed up to 60 ms after the pause ends. Repeated pauses delay detection but
 because every cycle still counts.
 
 An ECU that pauses while its peers keep running is still reported as lost. Pauses that differ between
-ECUs, such as one CPU stopping for longer than the rest, can also still cause this. Missed deadlines in
+ECUs also still cause this: a burst of pauses on all CPUs of a virtual machine, each up to 156 ms long, was
+observed to end fault-free runs in the safe state. Missed deadlines in
 the exit message identify such runs.
 
 ## Time and determinism

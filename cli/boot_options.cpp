@@ -7,34 +7,33 @@
 
 namespace zerometal::cli {
 
-std::optional<Fault> parse_fault(std::string_view text) {
+std::optional<EcuFault> parse_ecu_fault(std::string_view text) {
   const auto colon = text.find(':');
   const auto at = text.find('@');
   if (colon == std::string_view::npos || at == std::string_view::npos || at < colon) {
     return std::nullopt;
   }
-  const auto kind = text.substr(0, colon);
   const auto ecu = text.substr(colon + 1, at - colon - 1);
-  const auto time = parse_duration(text.substr(at + 1));
+  const auto fault = parse_fault(std::string{text.substr(0, colon)}.append(text.substr(at)));
   const bool known_ecu =
       std::ranges::find(ecus::vehicle, ecu, &ecus::VehicleEcu::name) != ecus::vehicle.end();
-  if ((kind != "crash" && kind != "mute") || !known_ecu || !time) {
+  if (!known_ecu || !fault) {
     return std::nullopt;
   }
-  return Fault{
-      .kind = kind == "crash" ? FaultKind::crash : FaultKind::mute, .ecu = std::string{ecu}, .time = *time};
+  return EcuFault{.ecu = std::string{ecu}, .fault = *fault};
 }
 
 std::optional<std::string> find_conflict(const BootOptions& options) {
-  for (auto fault = options.faults.begin(); fault != options.faults.end(); ++fault) {
-    if (options.duration && fault->time >= *options.duration) {
-      return "the fault at " + format_duration(fault->time) + " is not before the end of the run";
+  for (auto entry = options.faults.begin(); entry != options.faults.end(); ++entry) {
+    const auto& [ecu, fault] = *entry;
+    if (options.duration && fault.time >= *options.duration) {
+      return "the fault at " + format_duration(fault.time) + " is not before the end of the run";
     }
-    const auto same = [&](const Fault& other) {
-      return other.kind == fault->kind && other.ecu == fault->ecu;
+    const auto same = [&](const EcuFault& other) {
+      return other.fault.kind == entry->fault.kind && other.ecu == entry->ecu;
     };
-    if (std::any_of(options.faults.begin(), fault, same)) {
-      return "the same fault is given twice for " + fault->ecu;
+    if (std::any_of(options.faults.begin(), entry, same)) {
+      return "the same fault is given twice for " + ecu;
     }
   }
   return std::nullopt;

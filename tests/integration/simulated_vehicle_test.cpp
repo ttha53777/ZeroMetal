@@ -28,16 +28,17 @@ class Node {
 
   void run_cycle(TimePoint now) {
     if (running_) {
+      static_cast<void>(transport_.advance(now));  // The simulated bus is never congested.
       ecu_.run_cycle(now);
     }
   }
   void stop() { running_ = false; }
-  void mute() { transport_.mute(); }
+  void inject(const Fault& fault) { transport_.inject(fault); }
   [[nodiscard]] EcuState state() const { return ecu_.state(); }
 
  private:
   InMemoryTransport bus_transport_;
-  FaultyTransport transport_{bus_transport_};
+  FaultyTransport transport_{bus_transport_, 1};
   std::unique_ptr<Controller> controller_;
   Ecu ecu_;
   bool running_ = true;
@@ -161,7 +162,7 @@ TEST(SimulatedVehicle, LosingSafetyEcuPutsTheOthersInSafeState) {
 TEST(SimulatedVehicle, MutingBrakingLeadsToSafeStateEverywhere) {
   Vehicle vehicle;
   vehicle.run_for(1s);
-  vehicle.braking().mute();
+  vehicle.braking().inject({.kind = FaultKind::mute, .time = {}});
   vehicle.run_for(200ms);
 
   const auto request = vehicle.first_request();
@@ -171,6 +172,33 @@ TEST(SimulatedVehicle, MutingBrakingLeadsToSafeStateEverywhere) {
   // A muted ECU still hears the request.
   EXPECT_EQ(vehicle.braking().state(), EcuState::safe_state);
   EXPECT_EQ(vehicle.propulsion().state(), EcuState::safe_state);
+}
+
+TEST(SimulatedVehicle, MalformedHeartbeatsCountAsSilence) {
+  Vehicle vehicle;
+  vehicle.run_for(1s);
+  vehicle.braking().inject({.kind = FaultKind::malform, .time = {}, .percent = 100});
+  vehicle.run_for(200ms);
+
+  const auto request = vehicle.first_request();
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->second.ecu, EcuId::braking);
+}
+
+TEST(SimulatedVehicle, OnlyTheOnsetOfADelayIsNoticed) {
+  // The first delayed heartbeat comes one period plus the delay after the last normal one.
+  const auto request_after_delay = [](Duration delay) {
+    Vehicle vehicle;
+    vehicle.run_for(1s);
+    vehicle.braking().inject({.kind = FaultKind::delay, .time = {}, .delay = delay});
+    vehicle.run_for(10s);
+    return vehicle.first_request();
+  };
+
+  EXPECT_EQ(request_after_delay(30ms), std::nullopt);
+  const auto request = request_after_delay(40ms);
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->second.ecu, EcuId::braking);
 }
 
 TEST(SimulatedVehicle, EcuMissingAtStartupLeadsToSafeState) {

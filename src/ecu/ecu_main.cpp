@@ -1,5 +1,6 @@
 #include "zerometal/ecu_main.hpp"
 
+#include <algorithm>
 #include <csignal>
 #include <exception>
 #include <iostream>
@@ -8,9 +9,10 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
-#include "zerometal/duration.hpp"
 #include "zerometal/ecu.hpp"
+#include "zerometal/fault.hpp"
 #include "zerometal/faulty_transport.hpp"
 #include "zerometal/periodic_schedule.hpp"
 #include "zerometal/socketcan_transport.hpp"
@@ -35,42 +37,62 @@ void log(const std::string& name, std::string_view message) {
 
 struct Arguments {
   std::string interface;
-  std::optional<Duration> mute_after;
+  std::vector<Fault> faults;  ///< In the order in which they are to be injected.
 };
 
 std::optional<Arguments> parse(std::span<char* const> arguments) {
-  if (arguments.size() == 2) {
-    return Arguments{.interface = arguments.back(), .mute_after = std::nullopt};
+  if (arguments.size() < 2 || arguments.size() % 2 != 0) {
+    return std::nullopt;
   }
-  if (arguments.size() == 4 && std::string_view{arguments[2]} == "--mute-after") {
-    if (const auto time = parse_duration(arguments.back())) {
-      return Arguments{.interface = arguments[1], .mute_after = time};
+  Arguments result{.interface = arguments[1], .faults = {}};
+  for (auto rest = arguments.subspan(2); !rest.empty(); rest = rest.subspan(2)) {
+    const auto fault = parse_fault(rest[1]);
+    if (std::string_view{rest[0]} != "--fault" || !fault || fault->kind == FaultKind::crash) {
+      return std::nullopt;
+    }
+    result.faults.push_back(*fault);
+  }
+  std::ranges::stable_sort(result.faults, {}, &Fault::time);
+  return result;
+}
+
+/// Sleeps until `time`, sending delayed frames when they are due.
+void sleep_until(TimePoint time, FaultyTransport& transport) {
+  for (auto release = transport.next_release(); release && *release < time;
+       release = transport.next_release()) {
+    std::this_thread::sleep_until(*release);
+    if (!transport.advance(monotonic_now())) {
+      break;  // Congested: the next cycle tries again.
     }
   }
-  return std::nullopt;
+  std::this_thread::sleep_until(time);
 }
 
 void run(const Arguments& arguments, const EcuOptions& options, const ControllerFactory& make_controller) {
   SocketCanTransport bus{arguments.interface};
-  FaultyTransport transport{bus};
+  // Seeded by ECU, so that a fault given to several ECUs does not hit the same frames of each.
+  FaultyTransport transport{bus, static_cast<std::uint32_t>(options.id)};
   const auto start = monotonic_now();
   const auto controller = make_controller(start);
   Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};
   PeriodicSchedule schedule{start, options.control_period};
 
+  auto next_fault = arguments.faults.begin();
   auto reported_state = ecu.state();
   while (stop_requested == 0) {
     const auto now = monotonic_now();
-    if (arguments.mute_after && !transport.muted() && now - start >= *arguments.mute_after) {
-      transport.mute();
-      log(options.name, "muted by an injected fault");
+    for (; next_fault != arguments.faults.end() && now - start >= next_fault->time; ++next_fault) {
+      transport.inject(*next_fault);
+      log(options.name, "injected fault " + format_fault(*next_fault));
     }
+    // If the network is congested, the next cycle tries again.
+    static_cast<void>(transport.advance(now));
     ecu.run_cycle(now);
     if (ecu.state() != reported_state) {
       reported_state = ecu.state();
       log(options.name, to_string(reported_state));
     }
-    std::this_thread::sleep_until(schedule.next(monotonic_now()));
+    sleep_until(schedule.next(monotonic_now()), transport);
   }
   log(options.name, "stopped, " + std::to_string(schedule.missed_deadlines()) + " missed deadlines, " +
                         std::to_string(transport.dropped_count()) + " dropped frames");
@@ -81,7 +103,7 @@ void run(const Arguments& arguments, const EcuOptions& options, const Controller
 int ecu_main(int argc, char** argv, const EcuOptions& options, const ControllerFactory& make_controller) {
   const auto arguments = parse(std::span{argv, static_cast<std::size_t>(argc)});
   if (!arguments) {
-    std::cerr << "Usage: zerometal-" << options.name << " <can-interface> [--mute-after <time>]\n";
+    std::cerr << "Usage: zerometal-" << options.name << " <can-interface> [--fault <fault>]...\n";
     return 2;
   }
   if (std::signal(SIGTERM, request_stop) == SIG_ERR || std::signal(SIGINT, request_stop) == SIG_ERR) {

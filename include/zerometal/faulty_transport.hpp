@@ -1,30 +1,63 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <random>
+#include <vector>
 
 #include "zerometal/can_frame.hpp"
+#include "zerometal/clock.hpp"
+#include "zerometal/fault.hpp"
 #include "zerometal/transport.hpp"
 
 namespace zerometal {
 
-/// Passes frames through to another transport until a communication fault is injected. The controller
-/// using it cannot tell. Holds a reference: the other transport must outlive it.
+/// Passes frames through to another transport, and applies injected faults to the outgoing ones. The
+/// controller using it cannot tell. Received frames are never affected. Holds a reference: the other
+/// transport must outlive it.
+///
+/// Faults of different kinds combine. Which frames are dropped or malformed depends only on the seed and
+/// the order of the frames, so a run that sends the same frames repeats the same choices.
 class FaultyTransport final : public Transport {
  public:
-  explicit FaultyTransport(Transport& transport) noexcept : transport_{&transport} {}
+  /// Most delayed frames held at once. Beyond it, send() reports congestion.
+  static constexpr std::size_t max_delayed_frames = 1024;
 
-  /// From now on, accepts and discards every outgoing frame. Receiving still works.
-  void mute() noexcept { muted_ = true; }
-  [[nodiscard]] bool muted() const noexcept { return muted_; }
+  FaultyTransport(Transport& transport, std::uint32_t seed);
+
+  /// Applies a fault from now on, replacing an earlier one of the same kind; `fault.time` is ignored.
+  /// Throws std::invalid_argument for a crash, which is not a fault of the transport.
+  void inject(const Fault& fault);
+
+  /// Sets the current time, which must not decrease, and sends the delayed frames that are due. Returns
+  /// false if the network did not accept them all; the rest stay queued for the next call.
+  bool advance(TimePoint now);
+
+  /// When the next delayed frame is due, or nullopt if none is waiting.
+  [[nodiscard]] std::optional<TimePoint> next_release() const noexcept;
 
   [[nodiscard]] bool send(const CanFrame& frame) override;
   [[nodiscard]] std::optional<CanFrame> receive() override;
   [[nodiscard]] std::uint64_t dropped_count() const noexcept override;
 
  private:
+  struct DelayedFrame {
+    TimePoint due;
+    CanFrame frame;
+  };
+
+  /// True for `percent` of the calls, chosen at random.
+  bool is_chosen(std::uint32_t percent);
+
   Transport* transport_;
+  std::mt19937 random_;
+  TimePoint now_;
   bool muted_ = false;
+  std::uint32_t drop_percent_ = 0;
+  std::uint32_t malform_percent_ = 0;
+  Duration delay_{};
+  std::vector<DelayedFrame> delayed_;  // In the order sent. Never exceeds its initial capacity.
 };
 
 }  // namespace zerometal

@@ -103,4 +103,22 @@ TEST_F(CliProcessTest, MissingInterfaceIsAnError) {
   EXPECT_EQ(wait_for_exit(status), failure);
 }
 
+class FrameFaultTest : public CliProcessTest, public ::testing::WithParamInterface<std::string> {};
+
+TEST_P(FrameFaultTest, LeadsToSafeState) {
+  ChildProcess boot{ZEROMETAL_CLI,
+                    {"boot", "--interface", interface(), "--duration", "1s", "--fault", GetParam()}};
+  ASSERT_TRUE(observe_all_operational());
+  ASSERT_EQ(request(), std::nullopt);
+
+  EXPECT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+INSTANTIATE_TEST_SUITE_P(Cli, FrameFaultTest,
+                         ::testing::Values("drop:braking@500ms=100%", "malform:braking@500ms=100%",
+                                           "delay:braking@500ms=200ms"),
+                         [](const auto& test) { return test.param.substr(0, test.param.find(':')); });
+
 }  // namespace

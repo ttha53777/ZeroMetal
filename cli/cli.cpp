@@ -24,8 +24,11 @@ constexpr std::string_view usage =
     "  --interface <name>   CAN interface to use (default: vcan0)\n"
     "  --duration <time>    boot only: stop after this long, such as 500ms or 30s\n"
     "  --fault <fault>      boot only, repeatable: inject a fault at a time after the start:\n"
-    "                         crash:<ecu>@<time>  kill the ECU process\n"
-    "                         mute:<ecu>@<time>   discard every frame the ECU sends\n"
+    "                         crash:<ecu>@<time>              kill the ECU process\n"
+    "                         mute:<ecu>@<time>               discard every frame it sends\n"
+    "                         drop:<ecu>@<time>=<percent>%     discard some of the frames\n"
+    "                         malform:<ecu>@<time>=<percent>%  cut the last byte off some frames\n"
+    "                         delay:<ecu>@<time>=<time>        send every frame this much later\n"
     "  --version            Print the version and exit\n"
     "  --help               Print this message and exit\n";
 
@@ -78,7 +81,7 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
     if (option == "--interface") {
       options.interface = value;
     } else if (option == "--fault") {
-      const auto fault = parse_fault(value);
+      const auto fault = parse_ecu_fault(value);
       if (!fault) {
         return usage_error(err, "invalid fault: ", value);
       }

@@ -2,36 +2,190 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <stdexcept>
+#include <vector>
 
 #include "zerometal/can_frame.hpp"
 #include "zerometal/in_memory_transport.hpp"
 
 namespace {
 
+using namespace std::chrono_literals;
 using zerometal::CanFrame;
+using zerometal::FaultKind;
 using zerometal::FaultyTransport;
 using zerometal::InMemoryBus;
 using zerometal::InMemoryTransport;
+using zerometal::TimePoint;
+using zerometal::Transport;
 
-TEST(FaultyTransport, DiscardsOnlyOutgoingFramesOnceMuted) {
-  const auto frame = CanFrame::create(0x101, {}).value();
-  InMemoryBus bus;
-  InMemoryTransport peer{bus, 1};
-  InMemoryTransport inner{bus, 1};
-  FaultyTransport transport{inner};
+CanFrame frame_with_id(std::uint32_t id) {
+  return CanFrame::create(id, std::array{std::byte{1}, std::byte{2}}).value();
+}
 
-  EXPECT_TRUE(transport.send(frame));
-  EXPECT_EQ(peer.receive(), frame);
+class FaultyTransportTest : public ::testing::Test {
+ protected:
+  /// Sends frames with identifiers from zero and returns those that arrive.
+  std::vector<CanFrame> send_through(FaultyTransport& transport, std::uint32_t count) {
+    std::vector<CanFrame> arrived;
+    for (std::uint32_t id = 0; id < count; ++id) {
+      EXPECT_TRUE(transport.send(frame_with_id(id)));
+      if (const auto frame = peer_.receive()) {
+        arrived.push_back(*frame);
+      }
+    }
+    return arrived;
+  }
 
-  transport.mute();
-  EXPECT_TRUE(transport.send(frame));
-  EXPECT_EQ(peer.receive(), std::nullopt);
+  InMemoryTransport& peer() { return peer_; }
+  FaultyTransport& transport() { return transport_; }
+  FaultyTransport make_transport(std::uint32_t seed) { return FaultyTransport{inner_, seed}; }
 
-  EXPECT_TRUE(peer.send(frame));
-  EXPECT_TRUE(peer.send(frame));
-  EXPECT_EQ(transport.receive(), frame);
-  EXPECT_EQ(transport.dropped_count(), 1U);
+ private:
+  InMemoryBus bus_;
+  InMemoryTransport peer_{bus_, 2000};
+  InMemoryTransport inner_{bus_, 1};
+  FaultyTransport transport_{inner_, 1};
+};
+
+TEST_F(FaultyTransportTest, PassesFramesThroughWithoutFaults) {
+  EXPECT_TRUE(transport().send(frame_with_id(1)));
+  EXPECT_EQ(peer().receive(), frame_with_id(1));
+  EXPECT_EQ(transport().next_release(), std::nullopt);
+}
+
+TEST_F(FaultyTransportTest, MuteDiscardsOnlyOutgoingFrames) {
+  transport().inject({.kind = FaultKind::mute, .time = {}});
+
+  EXPECT_TRUE(send_through(transport(), 100).empty());
+
+  EXPECT_TRUE(peer().send(frame_with_id(1)));
+  EXPECT_TRUE(peer().send(frame_with_id(2)));
+  EXPECT_EQ(transport().receive(), frame_with_id(1));
+  EXPECT_EQ(transport().dropped_count(), 1U);
+}
+
+TEST_F(FaultyTransportTest, DropsTheGivenShareOfFrames) {
+  transport().inject({.kind = FaultKind::drop, .time = {}, .percent = 30});
+
+  const auto arrived = send_through(transport(), 2000).size();
+
+  // The seed is fixed, so this cannot fail by chance.
+  EXPECT_GT(arrived, 1300U);
+  EXPECT_LT(arrived, 1500U);
+}
+
+TEST_F(FaultyTransportTest, LaterDropReplacesEarlierOne) {
+  transport().inject({.kind = FaultKind::drop, .time = {}, .percent = 100});
+  transport().inject({.kind = FaultKind::drop, .time = {}, .percent = 1});
+
+  EXPECT_GT(send_through(transport(), 100).size(), 90U);
+}
+
+TEST_F(FaultyTransportTest, SeedDeterminesWhichFramesAreDropped) {
+  const auto run_with_seed = [&](std::uint32_t seed) {
+    auto transport = make_transport(seed);
+    transport.inject({.kind = FaultKind::drop, .time = {}, .percent = 50});
+    return send_through(transport, 100);
+  };
+
+  EXPECT_EQ(run_with_seed(1), run_with_seed(1));
+  EXPECT_NE(run_with_seed(1), run_with_seed(2));
+}
+
+TEST_F(FaultyTransportTest, DropAfterMuteDoesNotUnmute) {
+  transport().inject({.kind = FaultKind::mute, .time = {}});
+  transport().inject({.kind = FaultKind::drop, .time = {}, .percent = 1});
+
+  EXPECT_TRUE(send_through(transport(), 100).empty());
+}
+
+TEST_F(FaultyTransportTest, MalformedFramesLoseTheirLastByte) {
+  transport().inject({.kind = FaultKind::malform, .time = {}, .percent = 100});
+
+  EXPECT_TRUE(transport().send(frame_with_id(1)));
+  EXPECT_EQ(peer().receive(), CanFrame::create(1, std::array{std::byte{1}}));
+
+  const auto empty = CanFrame::create(1, {}).value();
+  EXPECT_TRUE(transport().send(empty));
+  EXPECT_EQ(peer().receive(), empty);
+}
+
+TEST_F(FaultyTransportTest, DelayedFramesArriveInOrderWhenDue) {
+  transport().inject({.kind = FaultKind::delay, .time = {}, .delay = 50ms});
+  EXPECT_TRUE(transport().advance(TimePoint{10ms}));
+  EXPECT_TRUE(transport().send(frame_with_id(1)));
+  EXPECT_TRUE(transport().send(frame_with_id(2)));
+  EXPECT_TRUE(transport().advance(TimePoint{20ms}));
+  EXPECT_TRUE(transport().send(frame_with_id(3)));
+  EXPECT_EQ(transport().next_release(), TimePoint{60ms});
+
+  EXPECT_TRUE(transport().advance(TimePoint{60ms - 1ns}));
+  EXPECT_EQ(peer().receive(), std::nullopt);
+
+  EXPECT_TRUE(transport().advance(TimePoint{60ms}));
+  EXPECT_EQ(peer().receive(), frame_with_id(1));
+  EXPECT_EQ(peer().receive(), frame_with_id(2));
+  EXPECT_EQ(peer().receive(), std::nullopt);
+  EXPECT_EQ(transport().next_release(), TimePoint{70ms});
+
+  EXPECT_TRUE(transport().advance(TimePoint{1s}));
+  EXPECT_EQ(peer().receive(), frame_with_id(3));
+  EXPECT_EQ(transport().next_release(), std::nullopt);
+}
+
+TEST_F(FaultyTransportTest, ReportsCongestionWhenTooManyFramesAreDelayed) {
+  transport().inject({.kind = FaultKind::delay, .time = {}, .delay = 1s});
+  for (std::size_t i = 0; i < FaultyTransport::max_delayed_frames; ++i) {
+    ASSERT_TRUE(transport().send(frame_with_id(1)));
+  }
+  EXPECT_FALSE(transport().send(frame_with_id(2)));
+
+  EXPECT_TRUE(transport().advance(TimePoint{1s}));
+  EXPECT_TRUE(transport().send(frame_with_id(2)));
+}
+
+TEST_F(FaultyTransportTest, RejectsCrash) {
+  EXPECT_THROW(transport().inject({.kind = FaultKind::crash, .time = {}}), std::invalid_argument);
+}
+
+/// Accepts a limited number of frames.
+class CongestedTransport final : public Transport {
+ public:
+  void accept(int frames) { accepted_ += frames; }
+  [[nodiscard]] bool send(const CanFrame& /*frame*/) override {
+    if (accepted_ == 0) {
+      return false;
+    }
+    --accepted_;
+    return true;
+  }
+  [[nodiscard]] std::optional<CanFrame> receive() override { return std::nullopt; }
+  [[nodiscard]] std::uint64_t dropped_count() const noexcept override { return 0; }
+
+ private:
+  int accepted_ = 0;
+};
+
+TEST(FaultyTransport, KeepsDelayedFramesThatTheNetworkRefuses) {
+  CongestedTransport network;
+  FaultyTransport transport{network, 1};
+  transport.inject({.kind = FaultKind::delay, .time = {}, .delay = 10ms});
+  EXPECT_TRUE(transport.send(frame_with_id(1)));
+  EXPECT_TRUE(transport.send(frame_with_id(2)));
+
+  network.accept(1);
+  EXPECT_FALSE(transport.advance(TimePoint{10ms}));
+  EXPECT_EQ(transport.next_release(), TimePoint{10ms});
+
+  network.accept(1);
+  EXPECT_TRUE(transport.advance(TimePoint{20ms}));
+  EXPECT_EQ(transport.next_release(), std::nullopt);
 }
 
 }  // namespace

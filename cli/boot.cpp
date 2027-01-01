@@ -14,7 +14,7 @@
 #include "cli.hpp"
 #include "commands.hpp"
 #include "vehicle.hpp"
-#include "zerometal/duration.hpp"
+#include "zerometal/fault.hpp"
 #include "zerometal/observed_time.hpp"
 #include "zerometal/protocol.hpp"
 #include "zerometal/runtime.hpp"
@@ -63,9 +63,9 @@ std::vector<EcuProcessSpec> vehicle_processes(const BootOptions& options) {
   for (const auto& ecu : ecus::vehicle) {
     const std::string name{ecu.name};
     std::vector<std::string> arguments{options.interface};
-    for (const auto& fault : options.faults) {
-      if (fault.kind == FaultKind::mute && fault.ecu == name) {
-        arguments.insert(arguments.end(), {"--mute-after", format_duration(fault.time)});
+    for (const auto& [target, fault] : options.faults) {
+      if (target == name && fault.kind != FaultKind::crash) {
+        arguments.insert(arguments.end(), {"--fault", format_fault(fault)});
       }
     }
     processes.push_back(
@@ -77,18 +77,18 @@ std::vector<EcuProcessSpec> vehicle_processes(const BootOptions& options) {
 /// Kills ECUs at the times given by the crash faults.
 class CrashInjector {
  public:
-  explicit CrashInjector(const std::vector<Fault>& faults) {
+  explicit CrashInjector(const std::vector<EcuFault>& faults) {
     std::ranges::copy_if(faults, std::back_inserter(pending_),
-                         [](const Fault& fault) { return fault.kind == FaultKind::crash; });
+                         [](const EcuFault& entry) { return entry.fault.kind == FaultKind::crash; });
   }
 
   void inject_due(Duration elapsed, Runtime& runtime, std::ostream& err) {
-    const auto [first, last] =
-        std::ranges::stable_partition(pending_, [&](const Fault& fault) { return fault.time > elapsed; });
-    for (auto fault = first; fault != last; ++fault) {
-      log(err, "injecting a crash of " + fault->ecu);
-      runtime.signal(fault->ecu, SIGKILL);
-      injected_.push_back(fault->ecu);
+    const auto [first, last] = std::ranges::stable_partition(
+        pending_, [&](const EcuFault& entry) { return entry.fault.time > elapsed; });
+    for (auto crash = first; crash != last; ++crash) {
+      log(err, "injecting a crash of " + crash->ecu);
+      runtime.signal(crash->ecu, SIGKILL);
+      injected_.push_back(crash->ecu);
     }
     pending_.erase(first, last);
   }
@@ -99,7 +99,7 @@ class CrashInjector {
   }
 
  private:
-  std::vector<Fault> pending_;
+  std::vector<EcuFault> pending_;
   std::vector<std::string> injected_;
 };
 
