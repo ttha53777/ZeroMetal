@@ -47,7 +47,8 @@ the status LEDs, judging by the code.
 
 [canopenlinux-emergency.patch](canopenlinux-emergency.patch) enables this one callback in the default build too. Measured side
 by side, the median went from 26.3 ms to 1.0 ms and the maximum from 53.3 ms to 4.8 ms. The main loop still wakes 20 times a
-second, both idle and with the error active. All scenarios pass with it, in both builds. It has not been sent to the project.
+second, both idle and with the error active. All scenarios pass with it, in both builds. It is
+[proposed to the project](https://github.com/CANopenNode/CANopenLinux/pull/29).
 
 ### Failures caused by the machine
 
