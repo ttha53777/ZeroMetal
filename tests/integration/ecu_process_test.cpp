@@ -69,13 +69,16 @@ TEST_F(EcuProcessTest, RejectsInvalidArguments) {
        {.name = "timeout",
         .executable = ZEROMETAL_BRAKING_ECU,
         .arguments = {interface(), "--heartbeat-timeout", "60"}},
+       {.name = "control",
+        .executable = ZEROMETAL_BRAKING_ECU,
+        .arguments = {interface(), "--control-fd", "-1"}},
        {.name = "value", .executable = ZEROMETAL_BRAKING_ECU, .arguments = {interface(), "--id"}}}};
   std::vector<EcuExit> exits;
   ASSERT_TRUE(observe_until([&] {
     for (const auto& exit : runtime.poll()) {
       exits.push_back(exit);
     }
-    return exits.size() == 7;
+    return exits.size() == 8;
   }));
 
   EXPECT_EQ(zerometal::testing::describe(exits), (std::map<std::string, std::string>{{"option", "exit 2"},
@@ -84,7 +87,8 @@ TEST_F(EcuProcessTest, RejectsInvalidArguments) {
                                                                                      {"id", "exit 2"},
                                                                                      {"monitor", "exit 2"},
                                                                                      {"timeout", "exit 2"},
-                                                                                     {"value", "exit 2"}}));
+                                                                                     {"value", "exit 2"},
+                                                                                     {"control", "exit 2"}}));
 }
 
 }  // namespace

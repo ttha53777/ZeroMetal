@@ -1,10 +1,18 @@
 #include "zerometal/runtime.hpp"
 
+#include <sys/socket.h>
+
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
+#include <utility>
+
+#include "zerometal/message_socket.hpp"
 
 namespace zerometal {
 
@@ -14,7 +22,15 @@ Runtime::Runtime(const std::vector<EcuProcessSpec>& ecus) {
     if (std::ranges::find(ecus_, spec.name, &Ecu::name) != ecus_.end()) {
       throw std::invalid_argument{"Runtime: duplicate ECU " + spec.name};
     }
-    ecus_.push_back({.name = spec.name, .process = ChildProcess{spec.executable, spec.arguments}});
+    std::array<int, 2> ends{};
+    if (::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ends.data()) != 0) {
+      throw std::system_error{errno, std::system_category(), "Runtime: cannot create a socket"};
+    }
+    FileDescriptor socket{ends[0]};
+    const FileDescriptor ecu_socket{ends[1]};
+    ecus_.push_back({.name = spec.name,
+                     .socket = std::move(socket),
+                     .process = ChildProcess{spec.executable, spec.arguments, ecu_socket.get()}});
   }
 }
 
@@ -24,12 +40,26 @@ std::vector<EcuExit> Runtime::poll() {
   return exits;
 }
 
-void Runtime::signal(std::string_view name, int number) {
+void Runtime::signal(std::string_view name, int number) { ecus_[index_of(name)].process.signal(number); }
+
+bool Runtime::send(std::string_view name, std::string_view message) {
+  return send_message(ecus_[index_of(name)].socket.get(), message);
+}
+
+std::optional<std::string> Runtime::receive(std::string_view name) {
+  auto message = receive_message(ecus_[index_of(name)].socket.get());
+  // An empty message only says that the ECU has closed its end, which poll() reports if it ended.
+  return message && !message->empty() ? std::move(message) : std::nullopt;
+}
+
+pid_t Runtime::process_id(std::string_view name) const { return ecus_[index_of(name)].process.id(); }
+
+std::size_t Runtime::index_of(std::string_view name) const {
   const auto ecu = std::ranges::find(ecus_, name, &Ecu::name);
   if (ecu == ecus_.end()) {
     throw std::invalid_argument{"Runtime: no ECU named " + std::string{name}};
   }
-  ecu->process.signal(number);
+  return static_cast<std::size_t>(ecu - ecus_.begin());
 }
 
 std::vector<EcuExit> Runtime::shutdown(Duration grace_period) {

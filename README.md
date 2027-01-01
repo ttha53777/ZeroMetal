@@ -66,6 +66,8 @@ With a virtual CAN interface (Linux only):
 sudo scripts/setup-vcan.sh                                            # creates vcan0
 ./build/Linux/debug/bin/zerometal boot                                # runs until Ctrl-C
 ./build/Linux/debug/bin/zerometal status                              # in another shell
+./build/Linux/debug/bin/zerometal fault braking crash                 # the others enter their safe state
+./build/Linux/debug/bin/zerometal shutdown
 ./build/Linux/debug/bin/zerometal boot --duration 2s --fault crash:braking@1s
 ./build/Linux/debug/bin/zerometal boot configs/split-brakes.json     # four ECUs, one of which crashes
 ```
@@ -87,7 +89,7 @@ for virtual CAN on macOS.
 
 1. Three virtual ECUs on a virtual CAN bus, heartbeat monitoring, a safety state machine and
    process-kill fault injection.
-2. Configuration-driven topologies and more fault types.
+2. Configuration-driven topologies, more fault types and control of a running system.
 3. Tracing, scenario recording and deterministic replay.
 
 Details are in [docs/roadmap.md](docs/roadmap.md).

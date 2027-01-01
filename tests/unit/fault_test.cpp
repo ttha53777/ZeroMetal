@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -13,6 +14,7 @@ using zerometal::Fault;
 using zerometal::FaultKind;
 using zerometal::format_fault;
 using zerometal::parse_fault;
+using zerometal::parse_fault_without_time;
 
 TEST(Fault, ParsesEveryKind) {
   EXPECT_EQ(parse_fault("crash@2s"), (Fault{.kind = FaultKind::crash, .time = 2s}));
@@ -55,6 +57,21 @@ TEST(Fault, RejectsEverythingElse) {
                                       "melt@1s",
                                       "Crash@1s"}) {
     EXPECT_EQ(parse_fault(text), std::nullopt) << text;
+  }
+}
+
+TEST(Fault, ParsesFaultsWithoutTime) {
+  for (const std::string_view text : {"crash", "mute", "freeze"}) {
+    const auto fault = parse_fault_without_time(text);
+    ASSERT_TRUE(fault.has_value()) << text;
+    EXPECT_EQ(fault->kind, parse_fault(std::string{text} + "@1s")->kind);
+  }
+  EXPECT_EQ(parse_fault_without_time("drop=30%")->percent, 30U);
+  EXPECT_EQ(parse_fault_without_time("overrun=5ms")->delay, 5ms);
+
+  for (const std::string_view text : {"", "drop", "drop=", "=30%", "crash=1%", "crash@2s", "drop@1s=30%",
+                                      "drop=30%@1s", "drop=30%=30%", "melt"}) {
+    EXPECT_EQ(parse_fault_without_time(text), std::nullopt) << text;
   }
 }
 

@@ -34,6 +34,9 @@ struct Fault {
 /// `drop@2s=30%`.
 [[nodiscard]] std::optional<Fault> parse_fault(std::string_view text);
 
+/// Parses the same without `@<time>`, such as `drop=30%`. The time of the result is not meaningful.
+[[nodiscard]] std::optional<Fault> parse_fault_without_time(std::string_view text);
+
 /// Inverse of parse_fault for the values it returns.
 [[nodiscard]] std::string format_fault(const Fault& fault);
 

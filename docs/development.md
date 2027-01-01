@@ -89,8 +89,10 @@ On a system with a `vcan0` interface:
 ```bash
 cd ~/build/debug/bin
 ./zerometal boot                    # until Ctrl-C; or: boot --duration 30s
-./zerometal status                  # in another shell
-pkill -KILL -f zerometal-braking    # the others report "safe state"
+./zerometal status                  # in another shell, like the following
+./zerometal inspect braking         # process, missed deadlines and faults
+./zerometal fault braking drop=30%  # lose some of its frames
+./zerometal shutdown
 ```
 
 Each ECU can also be run on its own, for example `./zerometal-safety vcan0`. It then takes its place in the
@@ -99,7 +101,7 @@ built-in vehicle; run it without arguments to see the options that change this.
 To run another vehicle, pass a [configuration file](configuration.md):
 `./zerometal boot <repository>/configs/split-brakes.json`.
 
-`candump vcan0` shows the heartbeats (`101` to `103`) and, after the kill, the safe-state request
+`candump vcan0` shows the heartbeats (`101` to `103`) and, after the fault, the safe-state request
 (`010`).
 
 ## Native macOS

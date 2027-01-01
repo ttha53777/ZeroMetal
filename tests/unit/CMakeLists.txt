@@ -5,6 +5,7 @@ add_executable(
   cli_test.cpp
   config_file_test.cpp
   duration_test.cpp
+  ecu_report_test.cpp
   ecu_test.cpp
   fault_test.cpp
   faulty_transport_test.cpp

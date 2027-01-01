@@ -1,8 +1,6 @@
 # Roadmap
 
-Milestone 1 is implemented. Of milestone 2, the frame faults, configuration files, custom
-controllers, deadline violations and stale values are implemented.
-Milestone 3 is not started.
+Milestones 1 and 2 are implemented. Milestone 3 is not started.
 
 ## Milestone 1: detect a lost controller
 
@@ -95,8 +93,7 @@ Done: delayed, dropped and malformed frames (see
 [configuration](configuration.md)); custom controllers by path, except for the safety ECU; deadline
 violations, as the fault `overrun`; stale values (see [architecture](architecture.md#stale-values)).
 
-To do:
-`inspect` and control of a running system.
+`inspect`, `fault` and `shutdown` control a running system (see [architecture](architecture.md#control)).
 
 ## Milestone 3: observability and replay
 

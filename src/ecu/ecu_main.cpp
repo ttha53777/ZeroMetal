@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <charconv>
 #include <csignal>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iostream>
 #include <optional>
@@ -15,8 +17,10 @@
 
 #include "zerometal/duration.hpp"
 #include "zerometal/ecu.hpp"
+#include "zerometal/ecu_report.hpp"
 #include "zerometal/fault.hpp"
 #include "zerometal/faulty_transport.hpp"
+#include "zerometal/message_socket.hpp"
 #include "zerometal/periodic_schedule.hpp"
 #include "zerometal/protocol.hpp"
 #include "zerometal/socketcan_transport.hpp"
@@ -42,18 +46,24 @@ void log(const std::string& name, std::string_view message) {
 struct Arguments {
   std::string interface;
   EcuOptions options;
+  std::optional<int> control_fd;
   std::vector<Fault> faults;  ///< In the order in which they are to be injected.
 };
 
+/// Parses a whole number that is not negative.
+template <typename Number>
+std::optional<Number> parse_number(std::string_view text) {
+  Number number{};
+  const auto* const end = text.data() + text.size();
+  const auto [parsed_to, error] = std::from_chars(text.data(), end, number);
+  return error == std::errc{} && parsed_to == end && !text.starts_with('-') ? std::optional{number}
+                                                                            : std::nullopt;
+}
+
 /// Parses `1` to `255`.
 std::optional<EcuId> parse_id(std::string_view text) {
-  std::uint8_t id = 0;
-  const auto* const end = text.data() + text.size();
-  const auto [parsed_to, error] = std::from_chars(text.data(), end, id);
-  if (error != std::errc{} || parsed_to != end || id == 0) {
-    return std::nullopt;
-  }
-  return EcuId{id};
+  const auto id = parse_number<std::uint8_t>(text);
+  return id && *id != 0 ? std::optional{EcuId{*id}} : std::nullopt;
 }
 
 /// Stores a parsed value, or returns false if there is none.
@@ -81,6 +91,10 @@ bool apply(std::string_view option, std::string_view value, Arguments& result) {
   if (option == "--heartbeat-timeout") {
     return assign(options.heartbeat_timeout, parse_duration(value));
   }
+  if (option == "--control-fd") {
+    result.control_fd = parse_number<int>(value);
+    return result.control_fd.has_value();
+  }
   const auto fault = parse_fault(value);
   if (option != "--fault" || !fault || fault->kind == FaultKind::crash) {
     return false;
@@ -93,7 +107,7 @@ std::optional<Arguments> parse(std::span<char* const> arguments, const EcuOption
   if (arguments.size() < 2 || arguments.size() % 2 != 0) {
     return std::nullopt;
   }
-  Arguments result{.interface = arguments[1], .options = defaults, .faults = {}};
+  Arguments result{.interface = arguments[1], .options = defaults, .control_fd = {}, .faults = {}};
   std::vector<EcuId> monitored;
   for (auto rest = arguments.subspan(2); !rest.empty(); rest = rest.subspan(2)) {
     const std::string_view option{rest[0]};
@@ -134,6 +148,85 @@ void sleep_until(TimePoint time, FaultyTransport& transport) {
   std::this_thread::sleep_until(time);
 }
 
+/// Applies faults to an ECU: those given at the start when they are due, and those received as messages.
+class FaultInjector {
+ public:
+  FaultInjector(const Arguments& arguments, FaultyTransport& transport)
+      : name_{arguments.options.name},
+        control_fd_{arguments.control_fd},
+        planned_{arguments.faults},
+        transport_{&transport} {}
+
+  void update(Duration now) {
+    while (next_ < planned_.size() && planned_[next_].time <= now) {
+      inject(planned_[next_++]);
+    }
+    // Limits the work of one cycle; messages beyond it wait for the next.
+    constexpr int max_messages = 8;
+    for (int i = 0; control_fd_ && i < max_messages; ++i) {
+      const auto message = receive_message(*control_fd_);
+      if (!message) {
+        break;
+      }
+      if (message->empty()) {
+        control_fd_.reset();  // Closed by the other side.
+      } else {
+        handle(*message);
+      }
+    }
+  }
+
+  /// The time that every cycle takes longer.
+  [[nodiscard]] Duration overrun_per_cycle() const noexcept { return overrun_per_cycle_; }
+
+ private:
+  void handle(std::string_view message) {
+    constexpr std::string_view command = "fault ";
+    const auto fault =
+        message.starts_with(command) ? parse_fault(message.substr(command.size())) : std::nullopt;
+    if (fault && fault->kind != FaultKind::crash) {
+      inject(*fault);
+    } else {
+      log(name_, "ignored an invalid message");
+    }
+  }
+
+  void inject(const Fault& fault) {
+    if (fault.kind == FaultKind::overrun) {
+      overrun_per_cycle_ = fault.delay;
+    } else {
+      transport_->inject(fault);
+    }
+    log(name_, "injected fault " + format_fault(fault));
+  }
+
+  std::string name_;
+  std::optional<int> control_fd_;
+  std::vector<Fault> planned_;
+  std::size_t next_ = 0;
+  FaultyTransport* transport_;
+  Duration overrun_per_cycle_{};
+};
+
+/// Sends the number of missed deadlines at regular intervals.
+class Reporter {
+ public:
+  Reporter(std::optional<int> control_fd, TimePoint start) : control_fd_{control_fd}, due_{start} {}
+
+  void update(std::uint64_t missed_deadlines, TimePoint now) {
+    constexpr std::chrono::milliseconds interval{500};
+    if (control_fd_ && now >= due_) {
+      due_ = now + interval;
+      // If it cannot be sent, the next one makes up for it.
+      static_cast<void>(send_message(*control_fd_, format_report({.missed_deadlines = missed_deadlines})));
+    }
+  }
+
+ private:
+  std::optional<int> control_fd_;
+  TimePoint due_;
+};
+
 void run(const Arguments& arguments, const ControllerFactory& make_controller) {
   const auto& options = arguments.options;
   SocketCanTransport bus{arguments.interface};
@@ -146,19 +239,13 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
   Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};
   PeriodicSchedule schedule{start, options.control_period};
 
-  Duration overrun_per_cycle{};
-  auto next_fault = arguments.faults.begin();
+  FaultInjector faults{arguments, transport};
+  Reporter reporter{arguments.control_fd, start};
   auto reported_state = ecu.state();
   while (stop_requested == 0) {
     const auto now = monotonic_now();
-    for (; next_fault != arguments.faults.end() && now - start >= next_fault->time; ++next_fault) {
-      if (next_fault->kind == FaultKind::overrun) {
-        overrun_per_cycle = next_fault->delay;
-      } else {
-        transport.inject(*next_fault);
-      }
-      log(options.name, "injected fault " + format_fault(*next_fault));
-    }
+    faults.update(now - start);
+    reporter.update(schedule.missed_deadlines(), now);
     // If the network is congested, the next cycle tries again.
     static_cast<void>(transport.advance(now));
     ecu.run_cycle(now);
@@ -166,7 +253,7 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
       reported_state = ecu.state();
       log(options.name, to_string(reported_state));
     }
-    overrun(overrun_per_cycle);
+    overrun(faults.overrun_per_cycle());
     sleep_until(schedule.next(monotonic_now()), transport);
   }
   log(options.name, "stopped, " + std::to_string(schedule.missed_deadlines()) + " missed deadlines, " +
@@ -180,7 +267,8 @@ int ecu_main(int argc, char** argv, const EcuOptions& defaults, const Controller
   if (!arguments) {
     std::cerr << "Usage: zerometal-" << defaults.name
               << " <can-interface> [--id <1-255>] [--name <name>] [--monitor <1-255>]...\n"
-                 "       [--startup-timeout <time>] [--heartbeat-timeout <time>] [--fault <fault>]...\n";
+                 "       [--startup-timeout <time>] [--heartbeat-timeout <time>] [--fault <fault>]...\n"
+                 "       [--control-fd <fd>]\n";
     return 2;
   }
   const auto& name = arguments->options.name;

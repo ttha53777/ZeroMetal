@@ -6,7 +6,7 @@ target_link_libraries(
   PUBLIC zerometal::ecu zerometal::fault zerometal::safety
   PRIVATE nlohmann_json::nlohmann_json zerometal_ecus zerometal_warnings)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_sources(zerometal_cli_lib PRIVATE boot.cpp status.cpp)
+  target_sources(zerometal_cli_lib PRIVATE boot.cpp control.cpp control_socket.cpp status.cpp supervisor.cpp)
   target_link_libraries(zerometal_cli_lib PRIVATE zerometal::runtime)
 endif()
 zerometal_enable_static_analysis(zerometal_cli_lib)

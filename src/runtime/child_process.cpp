@@ -22,10 +22,12 @@ namespace {
 
 /// Runs in the child after fork(), so it may only make async-signal-safe calls. Writes errno to
 /// `error_fd` if the program cannot be executed; the descriptor closes by itself if it can.
-[[noreturn]] void execute(const char* path, char* const* arguments, pid_t parent, int error_fd) {
+[[noreturn]] void execute(const char* path, char* const* arguments, pid_t parent, int standard_input,
+                          int error_fd) {
   // The parent may have ended before prctl() took effect, in which case no signal would come.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-  if (::prctl(PR_SET_PDEATHSIG, SIGKILL) == 0 && ::getppid() == parent && ::setpgid(0, 0) == 0) {
+  if (::prctl(PR_SET_PDEATHSIG, SIGKILL) == 0 && ::getppid() == parent && ::setpgid(0, 0) == 0 &&
+      (standard_input < 0 || ::dup2(standard_input, STDIN_FILENO) >= 0)) {
     ::execv(path, arguments);
   }
   const int error = errno;
@@ -41,7 +43,8 @@ void reap(pid_t pid) noexcept {
 
 }  // namespace
 
-ChildProcess::ChildProcess(const std::string& path, const std::vector<std::string>& arguments) {
+ChildProcess::ChildProcess(const std::string& path, const std::vector<std::string>& arguments,
+                           int standard_input) {
   // execv() takes mutable strings, so give it copies. Allocated here because the child must not.
   std::vector<std::string> storage{path};
   storage.insert(storage.end(), arguments.begin(), arguments.end());
@@ -65,7 +68,7 @@ ChildProcess::ChildProcess(const std::string& path, const std::vector<std::strin
     throw_error(errno, "cannot fork");
   }
   if (pid_ == 0) {
-    execute(path.c_str(), argv.data(), parent, writer->get());
+    execute(path.c_str(), argv.data(), parent, standard_input, writer->get());
   }
 
   // End of file means that the program is running; anything else is the reason it is not.

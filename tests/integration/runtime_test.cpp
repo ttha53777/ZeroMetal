@@ -62,6 +62,34 @@ TEST(Runtime, ReportsEachExitOnce) {
   EXPECT_TRUE(runtime.poll().empty());
 }
 
+TEST(Runtime, ExchangesMessagesWithAnEcu) {
+  // This ECU sends back what it receives, and ends when that is not possible.
+  Runtime runtime{
+      {{.name = "echo", .executable = "/bin/sh", .arguments = {"-c", "exec /bin/cat >&0"}}, sleeper("deaf")}};
+  EXPECT_EQ(runtime.receive("echo"), std::nullopt);
+  ASSERT_TRUE(runtime.send("echo", "hello"));
+
+  std::optional<std::string> message;
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!(message = runtime.receive("echo")) && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(1ms);
+  }
+  EXPECT_EQ(message, "hello");
+
+  // One that does not read its messages cannot block the runtime.
+  int accepted = 0;
+  while (runtime.send("deaf", "hello")) {
+    ASSERT_LT(++accepted, 100'000);
+  }
+  EXPECT_GT(accepted, 0);
+
+  runtime.signal("echo", SIGKILL);
+  EXPECT_EQ(describe(wait_for_exit(runtime)), (Exits{{"echo", "signal 9"}}));
+  EXPECT_FALSE(runtime.send("echo", "hello"));
+  EXPECT_EQ(runtime.receive("echo"), std::nullopt);
+  EXPECT_THROW(static_cast<void>(runtime.send("missing", "hello")), std::invalid_argument);
+}
+
 TEST(Runtime, SignalsOnlyTheNamedEcu) {
   Runtime runtime{{sleeper("first"), sleeper("second")}};
 

@@ -24,7 +24,7 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files |
+| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot` |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
@@ -69,9 +69,37 @@ prints the last state and heartbeat heard from each ECU and any safe-state reque
 0 only if every ECU of the vehicle is operational and heard within the heartbeat timeout, with no safe state
 requested.
 
+`zerometal inspect`, `fault` and `shutdown` act on a running `boot`; see [Control](#control).
+
 Two vehicles on one interface cannot be told apart, and the second would hide the loss of an ECU in the
 first. `boot` therefore listens for 100 ms and refuses to start if it hears a heartbeat. Two `boot`
 commands started at the same moment can still miss each other; use an interface per vehicle.
+
+## Control
+
+| Command                          | Effect                                                                    |
+|----------------------------------|---------------------------------------------------------------------------|
+| `zerometal inspect <ecu>`        | Prints the process of the ECU, its missed deadlines and its faults        |
+| `zerometal fault <ecu> <fault>`  | Injects a fault at once, written as below but without a time: `drop=30%`  |
+| `zerometal shutdown`             | Stops the vehicle, and returns when every ECU has stopped                 |
+
+They act on the vehicle that the same user runs with `boot` on the interface given by `--interface`, by default
+`vcan0`, also if that `boot` got its interface from a file. They exit with status 1 if there is none or if the
+request fails.
+
+`boot` listens on a Unix socket, `/tmp/zerometal-<user id>/<interface>.sock`, in a directory that only this user
+can access. Control traffic therefore stays off the vehicle's network, where it would change what is being
+tested. If the socket cannot be created, `boot` says so and runs without it. The socket of a `boot` that was
+killed is replaced by the next one.
+
+Between `boot` and each ECU there is another socket, which is the ECU's standard input. Faults travel one way,
+and about twice a second the ECU reports how many deadlines it has missed the other way. This is for the person
+running the test only: `boot` does not pass it on to other ECUs. An ECU reads the socket once per cycle, so one that
+hangs does not take on new faults, except for `crash`. A success of `zerometal fault` means that the fault was
+sent, not that the ECU acted on it. A fault that was injected cannot be removed, but one of the same kind
+replaces it.
+
+The state of an ECU is not part of `inspect`; `zerometal status` learns it from the network, as another ECU would.
 
 ## Transport
 
@@ -131,7 +159,7 @@ What the bundled ECUs notice follows from their 20 ms heartbeat period and defau
   overruns of 28 and 32 ms always led to a safe state, one of 25 ms in 7 runs and one of 22 ms in 3. With 12 and 18 ms
   the ECU missed every deadline, and the vehicle entered the safe state no more often than without a fault
   (at most once in 14 runs). The ECU
-  counts its missed deadlines and prints them on exit, but does not tell the others.
+  counts its missed deadlines, which `zerometal inspect` shows, but does not tell the other ECUs.
 - A slow ECU is itself slow to notice the loss of a peer, because each of its cycles counts for at most 15 ms
   towards the timeout (see below): four cycles, however long they are.
 

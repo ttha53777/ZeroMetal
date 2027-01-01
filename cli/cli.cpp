@@ -1,6 +1,7 @@
 #include "cli.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -15,11 +16,19 @@ namespace zerometal::cli {
 namespace {
 
 constexpr std::string_view usage =
-    "Usage: zerometal <command> [<file>] [options]\n"
+    "Usage: zerometal boot [<file>] [options]\n"
+    "       zerometal status [<file>] [--interface <name>]\n"
+    "       zerometal inspect <ecu> [--interface <name>]\n"
+    "       zerometal fault <ecu> <fault> [--interface <name>]\n"
+    "       zerometal shutdown [--interface <name>]\n"
     "\n"
     "Commands (Linux only):\n"
     "  boot        Run the ECUs of a vehicle until Ctrl-C\n"
     "  status      Listen to the bus briefly and print the state of each ECU\n"
+    "  inspect     Print the process, missed deadlines and faults of an ECU\n"
+    "  fault       Inject a fault at once, such as crash or drop=30%\n"
+    "  shutdown    Stop the vehicle and wait until it has stopped\n"
+    "The last three act on a vehicle that you are running with boot on the same interface.\n"
     "\n"
     "The JSON file describes the vehicle and, for boot, the run; see docs/configuration.md. Without\n"
     "one, the vehicle has a safety, a braking and a propulsion ECU. Options take precedence over the\n"
@@ -83,6 +92,57 @@ int run_command(std::string_view command, const BootOptions& options, std::ostre
 #endif
 }
 
+/// For `boot` and `status`.
+bool is_option_of(std::string_view command, std::string_view option) {
+  return option == "--interface" || (command == "boot" && (option == "--duration" || option == "--fault"));
+}
+
+/// The number of arguments after `inspect`, `fault` or `shutdown`, or nullopt for any other command.
+std::optional<std::size_t> control_argument_count(std::string_view command) {
+  if (command == "shutdown") {
+    return 0;
+  }
+  if (command == "inspect") {
+    return 1;
+  }
+  return command == "fault" ? std::optional<std::size_t>{2} : std::nullopt;
+}
+
+int run_control_command(std::span<const std::string_view> args, std::size_t count, std::ostream& out,
+                        std::ostream& err) {
+  const auto command = args.front();
+  const auto given = static_cast<std::size_t>(
+      std::ranges::find_if(args.subspan(1), [](std::string_view arg) { return arg.starts_with('-'); }) -
+      args.subspan(1).begin());
+  if (given != count) {
+    return usage_error(err, "wrong number of arguments for ", command);
+  }
+  if (command == "fault" && !parse_fault_without_time(args[2])) {
+    return usage_error(err, "invalid fault: ", args[2]);
+  }
+  std::string interface = BootOptions{}.interface;
+  for (auto rest = args.subspan(1 + count); !rest.empty(); rest = rest.subspan(2)) {
+    if (rest.front() != "--interface") {
+      return usage_error(err, "unknown option: ", rest.front());
+    }
+    if (rest.size() < 2 || rest[1].empty()) {
+      return usage_error(err, "missing value for ", rest.front());
+    }
+    interface = rest[1];
+  }
+  std::string request{command};
+  for (const auto argument : args.subspan(1, count)) {
+    request.append(" ").append(argument);
+  }
+#ifdef __linux__
+  return control({.interface = interface, .request = request}, out, err);
+#else
+  static_cast<void>(out);
+  err << "zerometal: " << command << " is available on Linux only\n";
+  return exit_failure;
+#endif
+}
+
 }  // namespace
 
 int run(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
@@ -99,6 +159,9 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
     out << "zerometal " << version() << '\n';
     return exit_success;
   }
+  if (const auto count = control_argument_count(command)) {
+    return run_control_command(args, *count, out, err);
+  }
   if (command != "boot" && command != "status") {
     return usage_error(err, "unknown command: ", command);
   }
@@ -113,7 +176,7 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
   }
   for (; !rest.empty(); rest = rest.subspan(2)) {
     const auto option = rest.front();
-    if (option != "--interface" && (command != "boot" || (option != "--duration" && option != "--fault"))) {
+    if (!is_option_of(command, option)) {
       return usage_error(err, "unknown option: ", option);
     }
     if (rest.size() < 2 || rest[1].empty()) {

@@ -28,6 +28,21 @@ constexpr ExitStatus failure{.signaled = false, .value = cli::exit_failure};
 
 class CliProcessTest : public zerometal::testing::CanBusTest {
  protected:
+  struct Result {
+    int status;
+    std::string out;
+    std::string err;
+  };
+
+  /// Runs a command that controls the vehicle on the interface under test, within this process.
+  [[nodiscard]] Result control(std::vector<std::string_view> args) const {
+    args.insert(args.end(), {"--interface", interface()});
+    std::ostringstream out;
+    std::ostringstream err;
+    const int status = cli::run(args, out, err);
+    return {.status = status, .out = out.str(), .err = err.str()};
+  }
+
   /// Runs `zerometal status` within this process.
   [[nodiscard]] int status(std::string& output) const {
     const std::vector<std::string_view> args{"status", "--interface", interface()};
@@ -97,6 +112,68 @@ TEST_F(CliProcessTest, LostEcuIsVisibleInStatusAndExitStatus) {
 
   shell.signal(SIGTERM);
   EXPECT_EQ(wait_for_exit(shell), failure);
+}
+
+TEST_F(CliProcessTest, ShutdownStopsTheVehicleBeforeItReturns) {
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface()}};
+  ASSERT_TRUE(observe_all_operational());
+
+  EXPECT_EQ(control({"shutdown"}).status, cli::exit_success);
+  std::string output;
+  EXPECT_EQ(status(output), cli::exit_failure);
+  EXPECT_NE(output.find("braking     unknown      none heard\n"), std::string::npos) << output;
+  EXPECT_EQ(wait_for_exit(boot), success);
+
+  const auto again = control({"shutdown"});
+  EXPECT_EQ(again.status, cli::exit_failure);
+  EXPECT_EQ(again.err, "zerometal: you are not running a vehicle on " + interface() + "\n");
+}
+
+TEST_F(CliProcessTest, InjectsFaultsIntoARunningVehicle) {
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface()}};
+  ASSERT_TRUE(observe_all_operational());
+  EXPECT_EQ(control({"fault", "steering", "mute"}).err, "zerometal: no ECU is called steering\n");
+  ASSERT_EQ(request(), std::nullopt);
+
+  EXPECT_EQ(control({"fault", "braking", "drop=100%"}).status, cli::exit_success);
+  EXPECT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+
+  const auto braking = control({"inspect", "braking"});
+  EXPECT_NE(braking.out.find("Process:           running, "), std::string::npos) << braking.out;
+  EXPECT_NE(braking.out.find("Faults:            drop@"), std::string::npos) << braking.out;
+  EXPECT_NE(control({"inspect", "safety"}).out.find("Faults:            none\n"), std::string::npos);
+
+  // An injected crash does not count as a failure of boot.
+  EXPECT_EQ(control({"fault", "braking", "crash"}).status, cli::exit_success);
+  EXPECT_TRUE(observe_until([&] {
+    return control({"inspect", "braking"}).out.find("Process:           ended by signal 9\n") !=
+           std::string::npos;
+  }));
+  EXPECT_EQ(control({"fault", "braking", "mute"}).err, "zerometal: braking is not running\n");
+  EXPECT_EQ(control({"shutdown"}).status, cli::exit_success);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(CliProcessTest, InspectShowsDeadlinesThatNobodyElseNotices) {
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface()}};
+  ASSERT_TRUE(observe_all_operational());
+  ASSERT_EQ(control({"fault", "braking", "overrun=12ms"}).status, cli::exit_success);
+
+  const auto missed_deadlines = [&] {
+    const std::string label = "Missed deadlines:  ";
+    const auto text = control({"inspect", "braking"}).out;
+    const auto position = text.find(label);
+    int missed = -1;  // Stays if there is no report yet.
+    if (position != std::string::npos) {
+      std::istringstream{text.substr(position + label.size())} >> missed;
+    }
+    return missed;
+  };
+  EXPECT_TRUE(observe_until([&] { return missed_deadlines() >= 100; }));
+
+  EXPECT_EQ(control({"shutdown"}).status, cli::exit_success);
+  EXPECT_EQ(wait_for_exit(boot), success);
 }
 
 TEST_F(CliProcessTest, MissingInterfaceIsAnError) {

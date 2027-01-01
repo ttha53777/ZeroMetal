@@ -74,6 +74,15 @@ TEST(Cli, RejectsInvalidCommandLines) {
        "invalid faults: the fault at 1s is not before the end of the run"},
       {{"status", "--fault", "crash:braking@1s"}, "unknown option: --fault"},
       {{"status", "--duration", "1s"}, "unknown option: --duration"},
+      {{"inspect"}, "wrong number of arguments for inspect"},
+      {{"inspect", "braking", "safety"}, "wrong number of arguments for inspect"},
+      {{"inspect", "--interface", "vcan0"}, "wrong number of arguments for inspect"},
+      {{"fault", "braking"}, "wrong number of arguments for fault"},
+      {{"fault", "braking", "crash@1s"}, "invalid fault: crash@1s"},
+      {{"fault", "braking", "drop"}, "invalid fault: drop"},
+      {{"shutdown", "now"}, "wrong number of arguments for shutdown"},
+      {{"shutdown", "--duration", "1s"}, "unknown option: --duration"},
+      {{"shutdown", "--interface"}, "missing value for --interface"},
   };
   for (const auto& [args, message] : cases) {
     const auto result = run(args);

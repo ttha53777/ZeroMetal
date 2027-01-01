@@ -1,11 +1,14 @@
 #pragma once
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "zerometal/child_process.hpp"
 #include "zerometal/clock.hpp"
+#include "zerometal/file_descriptor.hpp"
 
 namespace zerometal {
 
@@ -28,6 +31,10 @@ struct EcuExit {
 /// Destruction kills every ECU still running. See ChildProcess for the constraint on threads.
 class Runtime {
  public:
+  /// The file descriptor on which an ECU exchanges messages with the runtime: its standard input, which is a
+  /// socket for send_message() and receive_message(). An ECU may ignore it.
+  static constexpr int ecu_message_fd = 0;
+
   /// Starts every ECU in order. If one cannot be started, kills the others and throws
   /// std::system_error. Throws std::invalid_argument if two have the same name.
   explicit Runtime(const std::vector<EcuProcessSpec>& ecus);
@@ -39,6 +46,16 @@ class Runtime {
   /// is no ECU with that name.
   void signal(std::string_view name, int number);
 
+  /// Sends a message to an ECU without blocking. Returns false if it has ended or does not keep up. Throws
+  /// std::invalid_argument if there is no ECU with that name.
+  [[nodiscard]] bool send(std::string_view name, std::string_view message);
+
+  /// Returns the next message from an ECU, or nullopt if none is waiting. Throws like send().
+  [[nodiscard]] std::optional<std::string> receive(std::string_view name);
+
+  /// Returns the process identifier of an ECU, which may have ended. Throws like send().
+  [[nodiscard]] pid_t process_id(std::string_view name) const;
+
   /// Asks every ECU to stop with SIGTERM and blocks until all have ended, sending SIGKILL to any that
   /// remain after `grace_period`. Returns the ECUs that ended since the last call to poll().
   std::vector<EcuExit> shutdown(Duration grace_period);
@@ -46,9 +63,13 @@ class Runtime {
  private:
   struct Ecu {
     std::string name;
+    FileDescriptor socket;
     ChildProcess process;
     bool exit_reported = false;
   };
+
+  /// Throws std::invalid_argument if there is no ECU with that name.
+  [[nodiscard]] std::size_t index_of(std::string_view name) const;
 
   /// Adds newly ended ECUs to `exits` and returns whether any are still running.
   bool collect(std::vector<EcuExit>& exits);

@@ -18,6 +18,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   zerometal_enable_static_analysis(zerometal_runtime_tests)
   gtest_discover_tests(zerometal_runtime_tests PROPERTIES LABELS integration)
 
+  add_executable(zerometal_control_tests control_socket_test.cpp)
+  target_link_libraries(zerometal_control_tests PRIVATE zerometal_cli_lib zerometal_warnings GTest::gtest_main)
+  zerometal_enable_static_analysis(zerometal_control_tests)
+  gtest_discover_tests(zerometal_control_tests PROPERTIES LABELS integration TIMEOUT 30)
+
   add_executable(zerometal_socketcan_tests cli_process_test.cpp ecu_process_test.cpp
                                            milestone_test.cpp socketcan_transport_test.cpp)
   target_link_libraries(zerometal_socketcan_tests PRIVATE zerometal_cli_lib zerometal::ecu zerometal::runtime

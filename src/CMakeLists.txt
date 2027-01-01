@@ -3,6 +3,10 @@ configure_file(core/version_config.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated
 add_library(zerometal_core core/can_frame.cpp core/duration.cpp core/file_descriptor.cpp core/simulated_clock.cpp core/version.cpp)
 add_library(zerometal::core ALIAS zerometal_core)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(zerometal_core PRIVATE core/message_socket.cpp)
+endif()
+
 target_include_directories(
   zerometal_core
   PUBLIC "${PROJECT_SOURCE_DIR}/include"
@@ -42,7 +46,7 @@ target_link_libraries(
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_safety)
 
-add_library(zerometal_ecu ecu/ecu.cpp ecu/periodic_schedule.cpp ecu/protocol.cpp)
+add_library(zerometal_ecu ecu/ecu.cpp ecu/ecu_report.cpp ecu/periodic_schedule.cpp ecu/protocol.cpp)
 add_library(zerometal::ecu ALIAS zerometal_ecu)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

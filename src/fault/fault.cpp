@@ -67,6 +67,14 @@ std::optional<Fault> parse_fault(std::string_view text) {
   return std::nullopt;
 }
 
+std::optional<Fault> parse_fault_without_time(std::string_view text) {
+  if (text.find('@') != std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto kind_end = std::min(text.find('='), text.size());
+  return parse_fault(std::string{text.substr(0, kind_end)}.append("@1s").append(text.substr(kind_end)));
+}
+
 std::string format_fault(const Fault& fault) {
   std::string text{std::ranges::find(kind_names, fault.kind, &KindName::kind)->name};
   text += "@" + format_duration(fault.time);
