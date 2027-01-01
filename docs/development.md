@@ -70,6 +70,8 @@ ZEROMETAL_TEST_CAN_INTERFACE=vcan0 ctest --test-dir ~/build/debug --output-on-fa
 ```
 
 Use an interface that carries no other traffic, and a different one for each test run in progress.
+The whole suite takes about 40 seconds, 30 of them in the fault-free run of the milestone test. To leave
+that one out, add `-E ThirtySeconds`.
 
 Check the bus with `candump vcan0` in one shell and `cansend vcan0 123#DEADBEEF` in another. The
 interface does not survive a reboot. `limactl delete -f zerometal` removes the VM.

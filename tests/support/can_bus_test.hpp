@@ -10,6 +10,8 @@
 #include <string>
 #include <thread>
 
+#include "zerometal/child_process.hpp"
+#include "zerometal/clock.hpp"
 #include "zerometal/protocol.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
@@ -27,9 +29,9 @@ class CanBusTest : public ::testing::Test {
     bus_.emplace(interface_);
   }
 
-  /// Reads the bus until `done` returns true, for at most five seconds.
-  bool observe_until(const std::function<bool()>& done) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+  /// Reads the bus until `done` returns true, or returns false after `limit`.
+  bool observe_until(const std::function<bool()>& done, Duration limit = std::chrono::seconds{5}) {
+    const auto deadline = std::chrono::steady_clock::now() + limit;
     while (!done()) {
       if (std::chrono::steady_clock::now() >= deadline) {
         return false;
@@ -52,6 +54,13 @@ class CanBusTest : public ::testing::Test {
              in_state(EcuId::braking, EcuState::operational) &&
              in_state(EcuId::propulsion, EcuState::operational);
     });
+  }
+
+  /// Reads the bus until the process ends. Returns nullopt if it does not within five seconds.
+  std::optional<ExitStatus> wait_for_exit(ChildProcess& process) {
+    std::optional<ExitStatus> status;
+    observe_until([&] { return (status = process.poll()).has_value(); });
+    return status;
   }
 
   [[nodiscard]] bool in_state(EcuId ecu, EcuState state) const {

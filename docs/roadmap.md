@@ -1,6 +1,7 @@
 # Roadmap
 
-Milestone 1 is in progress: items 1 to 6 of its work list are implemented. Nothing else below is.
+Milestone 1 is in progress: items 1 to 7 of its work list are implemented. Nothing else
+below is, and nothing has been measured yet.
 
 ## Milestone 1: detect a lost controller
 
@@ -67,6 +68,8 @@ counts for at most 15 ms.
 If the day runs short, items 1 to 7 are the milestone and measurements follow.
 
 ### Acceptance
+
+Checked by `tests/integration/milestone_test.cpp`, except for the sanitizer runs, which are CI jobs.
 
 - The crash and mute scenarios both end in a safe-state request.
 - A fault-free run of at least 30 seconds produces no request.

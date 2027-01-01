@@ -18,7 +18,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   zerometal_enable_static_analysis(zerometal_runtime_tests)
   gtest_discover_tests(zerometal_runtime_tests PROPERTIES LABELS integration)
 
-  add_executable(zerometal_socketcan_tests cli_process_test.cpp ecu_process_test.cpp socketcan_transport_test.cpp)
+  add_executable(zerometal_socketcan_tests cli_process_test.cpp ecu_process_test.cpp
+                                           milestone_test.cpp socketcan_transport_test.cpp)
   target_link_libraries(zerometal_socketcan_tests PRIVATE zerometal_cli_lib zerometal::ecu zerometal::runtime
                                                           zerometal_warnings GTest::gtest_main)
   target_compile_definitions(
@@ -31,6 +32,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(zerometal_socketcan_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
   zerometal_enable_static_analysis(zerometal_socketcan_tests)
 
-  # The tests share one bus, so they must not run at the same time as each other.
-  gtest_discover_tests(zerometal_socketcan_tests PROPERTIES LABELS integration RESOURCE_LOCK can_interface)
+  # The tests share one bus, so they must not run at the same time as each other. The longest takes 30 s;
+  # the timeout also ends a test whose output is held open by a process that was left behind.
+  gtest_discover_tests(zerometal_socketcan_tests PROPERTIES LABELS integration RESOURCE_LOCK can_interface TIMEOUT 90)
 endif()
