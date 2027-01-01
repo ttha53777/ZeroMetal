@@ -24,6 +24,7 @@
 #include "stop_signal.hpp"
 #include "supervisor.hpp"
 #include "vehicle.hpp"
+#include "zerometal/duration.hpp"
 #include "zerometal/observed_time.hpp"
 #include "zerometal/protocol.hpp"
 #include "zerometal/socketcan_transport.hpp"
@@ -36,8 +37,9 @@ using std::chrono::steady_clock;
 /// Writes one line in a single call, because the ECUs write to the same terminal.
 void log(std::ostream& err, const std::string& message) { err << "zerometal: " + message + "\n"; }
 
-/// Listens for a few heartbeat periods. Throws std::system_error if the interface is unusable.
-bool has_ecus(const std::string& interface) {
+/// Listens for a few heartbeat periods, ignoring external ECUs, which may run already. Throws
+/// std::system_error if the interface is unusable.
+bool has_ecus(const std::string& interface, const VehicleConfig& vehicle) {
   constexpr std::chrono::milliseconds listening_time{100};
   constexpr std::chrono::milliseconds poll_interval{1};
 
@@ -48,11 +50,27 @@ bool has_ecus(const std::string& interface) {
     const auto frame = bus.receive();
     if (!frame) {
       std::this_thread::sleep_for(poll_interval);
-    } else if (decode_heartbeat(*frame)) {
-      return true;
+    } else if (const auto heartbeat = decode_heartbeat(*frame)) {
+      const auto ecu = std::ranges::find(vehicle.ecus, heartbeat->sender, &EcuConfig::id);
+      if (ecu == vehicle.ecus.end() || !ecu->external) {
+        return true;
+      }
     }
   }
   return false;
+}
+
+/// Tells the user what `boot` expects of the ECUs that it does not start.
+void announce_external_ecus(const VehicleConfig& vehicle, std::ostream& err) {
+  for (const auto& ecu : vehicle.ecus) {
+    if (ecu.external) {
+      const auto heartbeat = encode(Heartbeat{.sender = ecu.id, .state = EcuState::starting, .sequence = 0});
+      std::ostringstream text;
+      text << ecu.name << " is external: expecting its heartbeats, with CAN identifier 0x" << std::hex
+           << std::uppercase << heartbeat.id() << ", within " << format_duration(vehicle.timeouts.startup);
+      log(err, text.str());
+    }
+  }
 }
 
 /// The vehicle can run without one, so a problem with it only costs the control commands.
@@ -180,7 +198,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   constexpr std::chrono::milliseconds poll_interval{10};
 
   // The heartbeats of a second vehicle would hide the loss of an ECU.
-  if (has_ecus(options.interface)) {
+  if (has_ecus(options.interface, options.vehicle)) {
     log(err, "ECUs are already running on " + options.interface);
     return exit_failure;
   }
@@ -197,6 +215,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   CheckMonitor monitor{options.vehicle};
   const auto start = steady_clock::now();
   log(err, "running on " + options.interface + (options.duration ? "" : ", press Ctrl-C to stop"));
+  announce_external_ecus(options.vehicle, err);
 
   std::vector<ControlRequest> shutdown_requests;
   while (!stop_requested() && shutdown_requests.empty() && vehicle.any_running()) {

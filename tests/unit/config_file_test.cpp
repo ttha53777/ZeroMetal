@@ -106,7 +106,7 @@ TEST(ParseConfig, ExplainsWhatIsWrong) {
 TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
   const std::string one_safety =
       R"(ecus: must have exactly one ECU with the controller "safety", and at least one other)";
-  const std::string either = R"(ecus[1]: must have either "controller" or "program")";
+  const std::string either = R"(ecus[1]: must have exactly one of "controller", "program" and "external")";
   const std::string bad_id = "ecus[1].id: must be a whole number from 1 to 255";
   const std::string bad_name = "ecus[1].name: must be at most 32 letters, digits, '-' or '_'";
   const std::vector<std::pair<std::string, std::string>> cases{
@@ -117,6 +117,12 @@ TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
       {safety + ", 2", "ecus[1]: must be an object"},
       {safety + R"(, {"name": "a", "id": 2})", either},
       {safety + R"(, {"name": "a", "id": 2, "controller": "braking", "program": "a"})", either},
+      {safety + R"(, {"name": "a", "id": 2, "controller": "braking", "external": true})", either},
+      {safety + R"(, {"name": "a", "id": 2, "program": "a", "external": false})", either},
+      {safety + R"(, {"name": "a", "id": 2, "external": false})", "ecus[1].external: must be true"},
+      {safety + R"(, {"name": "a", "id": 2, "external": "true"})", "ecus[1].external: must be true"},
+      {R"({"name": "safety", "id": 1, "external": true}, {"name": "a", "id": 2, "controller": "braking"})",
+       one_safety},
       {safety + R"(, {"name": "a", "id": 2, "program": ""})",
        "ecus[1].program: must be a string that is not empty"},
       {safety + R"(, {"id": 2, "controller": "braking"})", R"(ecus[1]: missing key "name")"},
@@ -140,6 +146,15 @@ TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
   for (const auto& [ecus, message] : cases) {
     EXPECT_EQ(error_of(with_ecus(ecus)), message) << ecus;
   }
+}
+
+TEST(ParseConfig, ReadsExternalEcus) {
+  const auto options = parse_config(with_ecus(safety + R"(, {"name": "brakes", "id": 2, "external": true})"));
+
+  ASSERT_EQ(options.vehicle.ecus.size(), 2);
+  EXPECT_FALSE(options.vehicle.ecus[0].external);
+  EXPECT_EQ(options.vehicle.ecus[1],
+            (EcuConfig{.name = "brakes", .id = EcuId{2}, .controller = "", .program = "", .external = true}));
 }
 
 TEST(ParseConfig, LocatesSyntaxErrors) {

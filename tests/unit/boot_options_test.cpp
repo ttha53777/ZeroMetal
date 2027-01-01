@@ -60,6 +60,17 @@ TEST(FindConflict, RejectsTheSameFaultTwice) {
             std::nullopt);
 }
 
+TEST(FindConflict, RejectsFaultsOfExternalEcus) {
+  auto options = options_with({"mute:braking@1s"}, std::nullopt);
+  for (auto& ecu : options.vehicle.ecus) {
+    ecu.external = ecu.name == "braking";
+  }
+  EXPECT_EQ(find_conflict(options), "braking is external, so faults cannot be injected into it");
+
+  options.faults = options_with({"mute:safety@1s"}, std::nullopt).faults;
+  EXPECT_EQ(find_conflict(options), std::nullopt);
+}
+
 TEST(FindConflict, RejectsChecksThatCannotAllPass) {
   const auto conflict = [](const std::vector<std::string_view>& checks) {
     BootOptions options;

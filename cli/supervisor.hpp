@@ -16,16 +16,17 @@
 
 namespace zerometal::cli {
 
-/// Runs the ECUs of a vehicle and injects faults into them. Times are since the start. Available on Linux
-/// only.
+/// Runs the ECUs of a vehicle, except external ones, and injects faults into them. Times are since the start.
+/// Available on Linux only.
 class Supervisor {
  public:
-  /// Starts every ECU. Reports events to `err`, which must outlive this object.
+  /// Starts every ECU that is not external. Reports events to `err`, which must outlive this object.
   Supervisor(const BootOptions& options, std::ostream& err);
 
   /// Records ECUs that ended and what the others report, and injects the crashes that are due.
   void update(Duration now);
 
+  /// Whether any ECU that was started is still running.
   [[nodiscard]] bool any_running() const;
 
   /// Describes an ECU for the user, one property per line. Returns nullopt if there is none with that name.
@@ -49,7 +50,7 @@ class Supervisor {
 
   struct Ecu {
     EcuConfig config;
-    std::string executable;
+    std::string executable;     ///< Empty if external.
     std::vector<Fault> faults;  ///< Injected and planned; at most one of each kind, and one planned.
     bool crash_injected = false;
     std::optional<ExitStatus> exit;

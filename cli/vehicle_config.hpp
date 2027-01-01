@@ -12,7 +12,9 @@ struct EcuConfig {
   std::string name;
   EcuId id;
   std::string controller;  ///< A bundled one, whose executable is called `zerometal-<controller>`, or empty.
-  std::string program;     ///< Path to a custom executable if `controller` is empty.
+  std::string program;     ///< Path to a custom executable, or empty.
+  /// Runs outside ZeroMetal, such as on a board connected to the interface. Has neither of the above.
+  bool external = false;
 
   friend bool operator==(const EcuConfig&, const EcuConfig&) = default;
 };

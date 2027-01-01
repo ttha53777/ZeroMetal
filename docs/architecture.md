@@ -72,7 +72,8 @@ requested.
 `zerometal inspect`, `fault` and `shutdown` act on a running `boot`; see [Control](#control).
 
 Two vehicles on one interface cannot be told apart, and the second would hide the loss of an ECU in the
-first. `boot` therefore listens for 100 ms and refuses to start if it hears a heartbeat. Two `boot`
+first. `boot` therefore listens for 100 ms and refuses to start if it hears a heartbeat, except from an
+[external ECU](configuration.md#external-ecus) of its own vehicle. Two `boot`
 commands started at the same moment can still miss each other; use an interface per vehicle.
 
 ## Control
@@ -165,7 +166,8 @@ name, `ecu`.
 | `check_evaluated`      | `check`, `passed`, `detail` | The result of a [check](configuration.md#checks), just before the ECUs are stopped |
 | `run_ended`            | `clean`            | `true` if every ECU ran until it was asked to stop, or was crashed on purpose |
 
-State changes, missed deadlines, timing and every fault but `crash` are reported by the ECU itself, with the time at which
+The state of an [external ECU](configuration.md#external-ecus) is taken from its heartbeats, with the time of the frame. For
+all others, state changes, missed deadlines, timing and every fault but `crash` are reported by the ECU itself, with the time at which
 they happened there, over the socket described under [Control](#control). An ECU reports missed deadlines at most ten
 times a second, so the time of `deadlines_missed` can be up to 100 ms after the last of them. What an ECU wanted to
 report while it was killed is lost, as is what it reports while `boot` does not run for so long that the socket is

@@ -1,0 +1,8 @@
+{
+  "ecus": [
+    { "name": "safety", "id": 1, "controller": "safety" },
+    { "name": "brakes", "id": 2, "external": true },
+    { "name": "propulsion", "id": 3, "controller": "propulsion" }
+  ],
+  "timeouts": { "startup": "30s" }
+}

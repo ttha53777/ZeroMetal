@@ -1,5 +1,6 @@
 #include "bus_watcher.hpp"
 
+#include <algorithm>
 #include <system_error>
 #include <utility>
 
@@ -29,6 +30,17 @@ void BusWatcher::handle(const TimedFrame& entry, std::vector<Event>& events) {
       events.push_back({.time = entry.time,
                         .ecu = name_of(request->ecu, vehicle_),
                         .content = SafeStateRequested{request->kind}});
+    }
+  } else if (const auto heartbeat = decode_heartbeat(entry.frame)) {
+    // The others report their state to `boot`, with the exact time.
+    const auto ecu = std::ranges::find(vehicle_.ecus, heartbeat->sender, &EcuConfig::id);
+    if (ecu == vehicle_.ecus.end() || !ecu->external) {
+      return;
+    }
+    const auto [last, is_first] = external_states_.try_emplace(ecu->id, heartbeat->state);
+    if (is_first || last->second != heartbeat->state) {
+      last->second = heartbeat->state;
+      events.push_back({.time = entry.time, .ecu = ecu->name, .content = heartbeat->state});
     }
   } else if (const auto motion = decode_vehicle_motion(entry.frame)) {
     if (motion->brake_demand > 0 && !braked_at_) {

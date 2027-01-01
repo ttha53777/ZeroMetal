@@ -485,6 +485,130 @@ TEST_F(ConfiguredVehicleTest, ChecksDecideTheExitStatus) {
   EXPECT_EQ(run("stops-within=100m"), failure);
 }
 
+/// A process that `boot` does not start stands in for an ECU on a board.
+class ExternalEcuTest : public ConfiguredVehicleTest {
+ protected:
+  void SetUp() override {
+    ConfiguredVehicleTest::SetUp();
+    std::filesystem::remove(events_path());
+  }
+
+  void TearDown() override {
+    ConfiguredVehicleTest::TearDown();
+    std::error_code ignored;
+    std::filesystem::remove(events_path(), ignored);
+  }
+
+  void write_config_with(const std::string& more) const {
+    std::ofstream{path()} << R"({"interface": ")" << interface() << R"(", "ecus": [
+      {"name": "monitor", "id": 20, "controller": "safety"},
+      {"name": "front", "id": 21, "controller": "braking"},
+      {"name": "board", "id": 22, "external": true}], )"
+                          << more << "}";
+  }
+
+  /// Waits for the safety ECU for longer than any of these tests takes.
+  [[nodiscard]] ChildProcess start_board() const {
+    return ChildProcess{ZEROMETAL_BRAKING_ECU,
+                        {interface(), "--id", "22", "--name", "board", "--monitor", "20", "--startup-timeout",
+                         "60s", "--heartbeat-timeout", "300ms"}};
+  }
+
+  [[nodiscard]] std::string events_path() const {
+    return ::testing::TempDir() + "zerometal_external_" + interface() + ".jsonl";
+  }
+
+  /// The names of the events of the board, with the states that it entered.
+  [[nodiscard]] std::vector<std::string> board_events() const {
+    std::vector<std::string> result;
+    std::ifstream file{events_path()};
+    for (std::string line; std::getline(file, line);) {
+      const auto event = nlohmann::json::parse(line);
+      if (event.value("ecu", "") == "board") {
+        result.push_back(event.at("event").get<std::string>() +
+                         (event.contains("state") ? " " + event.at("state").get<std::string>() : ""));
+      }
+    }
+    return result;
+  }
+};
+
+TEST_F(ExternalEcuTest, CanBeConnectedLaterAndLost) {
+  write_config_with(R"("timeouts": {"startup": "30s", "heartbeat": "300ms"})");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path(), "--events", events_path()}};
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{21}, EcuState::operational); }));
+  EXPECT_FALSE(in_state(EcuId{20}, EcuState::operational));
+
+  auto board = start_board();
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+
+  // As if its power was cut.
+  board.signal(SIGKILL);
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{21}, EcuState::safe_state); }));
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId{22}}));
+
+  // What happens to an ECU that `boot` did not start does not make the run fail.
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+  const auto events = board_events();
+  ASSERT_FALSE(events.empty());
+  // Whether it sent a heartbeat before it heard the safety ECU depends on timing.
+  const std::vector<std::string> expected{"state_entered operational", "safe_state_requested"};
+  EXPECT_EQ(std::vector(events.begin() + (events.front() == "state_entered starting" ? 1 : 0), events.end()),
+            expected);
+}
+
+TEST_F(ExternalEcuTest, MayRunBeforeAndAfterTheVehicle) {
+  write_config_with(
+      R"("duration": "1s", "timeouts": {"heartbeat": "300ms"}, "checks": ["stays-operational"])");
+  auto board = start_board();
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{22}, EcuState::starting); }));
+
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  EXPECT_EQ(wait_for_exit(boot), success);
+  EXPECT_EQ(board.poll(), std::nullopt);
+
+  board.signal(SIGTERM);
+  EXPECT_EQ(wait_for_exit(board), success);
+}
+
+TEST_F(ExternalEcuTest, IsMissedIfItNeverAppears) {
+  write_config_with(R"("duration": "1s", "checks": ["stays-operational"])");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+
+  EXPECT_EQ(wait_for_exit(boot), failure);
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::startup_timeout, .ecu = EcuId{22}}));
+}
+
+TEST_F(ExternalEcuTest, DoesNotHideAnotherVehicle) {
+  write_config_with(R"("duration": "1s")");
+  ChildProcess other{ZEROMETAL_CLI, {"boot", "--interface", interface()}};
+  ASSERT_TRUE(observe_all_operational());
+
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  EXPECT_EQ(wait_for_exit(boot), failure);
+  other.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(other), success);
+}
+
+TEST_F(ExternalEcuTest, CannotBeGivenFaults) {
+  write_config_with(R"("timeouts": {"startup": "30s"})");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{21}, EcuState::operational); }));
+
+  const auto inspect = control({"inspect", "board"});
+  EXPECT_EQ(inspect.status, cli::exit_success) << inspect.err;
+  EXPECT_NE(inspect.out.find("external"), std::string::npos) << inspect.out;
+  for (const std::string_view fault : {"crash", "mute"}) {
+    const auto result = control({"fault", "board", fault});
+    EXPECT_EQ(result.status, cli::exit_failure);
+    EXPECT_EQ(result.err, "zerometal: board is external, so faults cannot be injected into it\n");
+  }
+
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
 class CustomProgramTest : public ConfiguredVehicleTest {
  protected:
   void write_config_with(const std::string& program, const std::string& faults) const {

@@ -12,6 +12,8 @@ line, the file formats and the SDK.
 - Checks such as `stops-within=15m`, in the vehicle file or as `boot --check`, make `boot` exit with status 1 if the
   vehicle did not react as required. The event log has `check_evaluated`. `configs/split-brakes.json` and
   `configs/emergency-stop.json` have one each.
+- An ECU with `"external": true` in the vehicle file runs outside ZeroMetal, such as on a board connected to the CAN
+  interface. `boot` does not start it, and takes its state from its heartbeats. `configs/external-brakes.json` has one.
 - CAN identifiers from `0x700` on are reserved for physical signals, which faults do not affect.
 
 ## 0.1.0 - 2027-01-01

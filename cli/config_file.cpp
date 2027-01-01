@@ -129,18 +129,22 @@ std::vector<EcuConfig> read_ecus(const json& value) {
   std::vector<EcuConfig> result;
   for (const auto& entry : read_array(value, key)) {
     const auto where = key + "[" + std::to_string(result.size()) + "]";
-    check_object(entry, where, {"name", "id", "controller", "program"});
+    check_object(entry, where, {"name", "id", "controller", "program", "external"});
     EcuConfig ecu{.name = read_name(required(entry, where, "name"), where + ".name"),
                   .id = read_id(required(entry, where, "id"), where + ".id"),
                   .controller = {},
                   .program = {}};
-    if (entry.contains("controller") == entry.contains("program")) {
-      fail(where, R"(must have either "controller" or "program")");
+    if (entry.count("controller") + entry.count("program") + entry.count("external") != 1) {
+      fail(where, R"(must have exactly one of "controller", "program" and "external")");
     }
     if (entry.contains("controller")) {
       ecu.controller = read_controller(entry["controller"], where + ".controller");
-    } else {
+    } else if (entry.contains("program")) {
       ecu.program = read_string(entry["program"], where + ".program");
+    } else if (entry["external"] == true) {
+      ecu.external = true;
+    } else {
+      fail(where + ".external", "must be true");
     }
     if (std::ranges::find(result, ecu.name, &EcuConfig::name) != result.end()) {
       fail(where + ".name", "another ECU is already called " + quote(ecu.name));

@@ -102,9 +102,9 @@ Supervisor::Supervisor(const BootOptions& options, std::ostream& err)
         ecus.reserve(options.vehicle.ecus.size());
         for (const auto& ecu : options.vehicle.ecus) {
           ecus.push_back({.config = ecu,
-                          .executable = ecu.program.empty()
-                                            ? (directory / ("zerometal-" + ecu.controller)).string()
-                                            : ecu.program,
+                          .executable = ecu.controller.empty()
+                                            ? ecu.program
+                                            : (directory / ("zerometal-" + ecu.controller)).string(),
                           .faults = faults_of(ecu.name, options.faults),
                           .exit = {},
                           .report = {},
@@ -115,6 +115,9 @@ Supervisor::Supervisor(const BootOptions& options, std::ostream& err)
       runtime_{processes(options)} {
   events_.push_back({.time = start_, .ecu = {}, .content = RunStarted{options.interface}});
   for (const auto& ecu : ecus_) {
+    if (ecu.config.external) {
+      continue;
+    }
     events_.push_back({.time = start_,
                        .ecu = ecu.config.name,
                        .content = EcuStarted{.id = ecu.config.id,
@@ -127,6 +130,9 @@ std::vector<EcuProcessSpec> Supervisor::processes(const BootOptions& options) co
   std::vector<EcuProcessSpec> result;
   result.reserve(ecus_.size());
   for (const auto& ecu : ecus_) {
+    if (ecu.config.external) {
+      continue;
+    }
     result.push_back({.name = ecu.config.name,
                       .executable = ecu.executable,
                       .arguments = arguments_for(ecu.config, options)});
@@ -155,7 +161,7 @@ void Supervisor::update(Duration now) {
 }
 
 bool Supervisor::any_running() const {
-  return std::ranges::any_of(ecus_, [](const Ecu& ecu) { return !ecu.exit; });
+  return std::ranges::any_of(ecus_, [](const Ecu& ecu) { return !ecu.config.external && !ecu.exit; });
 }
 
 std::optional<std::string> Supervisor::describe(std::string_view name, Duration now) const {
@@ -165,6 +171,10 @@ std::optional<std::string> Supervisor::describe(std::string_view name, Duration 
   }
   const auto& [config, executable, faults, crash_injected, exit, report, timing] = *ecu;
   std::ostringstream text;
+  if (config.external) {
+    return "Id:                " + to_text(config.id) +
+           "\nProcess:           external, not started by boot\n";
+  }
   text << "Id:                " << to_text(config.id) << "\nProgram:           " << executable
        << "\nProcess:           ";
   if (exit) {
@@ -194,6 +204,9 @@ std::optional<std::string> Supervisor::inject(std::string_view name, Fault fault
   auto* const ecu = find(name);
   if (ecu == nullptr) {
     return "no ECU is called " + std::string{name};
+  }
+  if (ecu->config.external) {
+    return ecu->config.name + " is external, so faults cannot be injected into it";
   }
   if (ecu->exit) {
     return ecu->config.name + " is not running";
@@ -259,6 +272,9 @@ bool Supervisor::crashed_on_purpose(const Ecu& ecu) {
 
 void Supervisor::receive_reports(Ecu& ecu, Duration now) {
   const auto& name = ecu.config.name;
+  if (ecu.config.external) {
+    return;  // There is no connection to it but the bus.
+  }
   for (auto message = runtime_.receive(name); message; message = runtime_.receive(name)) {
     const auto report = parse_report(*message);
     if (!report) {

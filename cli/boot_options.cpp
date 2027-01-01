@@ -24,6 +24,10 @@ std::optional<EcuFault> parse_ecu_fault(std::string_view text, const VehicleConf
 std::optional<std::string> find_conflict(const BootOptions& options) {
   for (auto entry = options.faults.begin(); entry != options.faults.end(); ++entry) {
     const auto& [ecu, fault] = *entry;
+    const auto target = std::ranges::find(options.vehicle.ecus, ecu, &EcuConfig::name);
+    if (target != options.vehicle.ecus.end() && target->external) {
+      return ecu + " is external, so faults cannot be injected into it";
+    }
     if (options.duration && fault.time >= *options.duration) {
       return "the fault at " + format_duration(fault.time) + " is not before the end of the run";
     }

@@ -38,7 +38,7 @@ Every key of the outer object is optional. What is left out has the same value a
 
 Times are strings with a whole number and a unit, `ms` or `s`.
 
-Each entry of `ecus` needs a `name`, an `id` and either a `controller` or a `program`:
+Each entry of `ecus` needs a `name`, an `id` and exactly one of `controller`, `program` and `external`:
 
 | Key          | Value                                                                            |
 |--------------|----------------------------------------------------------------------------------|
@@ -46,6 +46,7 @@ Each entry of `ecus` needs a `name`, an `id` and either a `controller` or a `pro
 | `id`         | 1 to 255. Its heartbeats have the CAN identifier `0x100` + `id`                  |
 | `controller` | A bundled controller: `safety`, `braking`, `propulsion` or [`plant`](architecture.md#driving) |
 | `program`    | The path of a [custom program](#custom-programs), relative to the file           |
+| `external`   | `true` for an [external ECU](#external-ecus), which `boot` does not start         |
 
 Names and ids must be unique. Exactly one ECU has the controller `safety`, and there is at least one other.
 The safety ECU watches all the others, and each of them watches the safety ECU.
@@ -112,6 +113,40 @@ It starts in the directory in which `boot` was run. Like the bundled ECUs, it is
 `boot` runs the program with your permissions, so use only configuration files that you trust.
 
 A custom program cannot replace the safety ECU, and cannot be given further arguments.
+
+## External ECUs
+
+An ECU with `"external": true` runs somewhere else, such as on a board connected to the CAN interface. `boot` does not
+start or stop it. The other ECUs treat it as any other: the safety ECU requests a safe state if it is silent.
+
+[configs/external-brakes.json](../configs/external-brakes.json) has external brakes. Without a board, a process can stand
+in for it. Start the vehicle:
+
+```bash
+zerometal boot configs/external-brakes.json
+```
+
+Then, in another shell within 30 s, start the brakes. Killing them with `kill -9` is like cutting their power:
+
+```bash
+zerometal-braking vcan0 --id 2 --name brakes --monitor 1
+```
+
+What is different for an external ECU:
+
+- It must send heartbeats with its `id`, in the format given in the [roadmap](roadmap.md#protocol-and-timing), more
+  often than the heartbeat timeout.
+- It must be heard within `timeouts.startup`. Choose one that leaves time to switch it on. It can also run
+  before `boot` starts, if it waits that long for the safety ECU.
+- Faults cannot be injected into it, but they can be into the ECUs around it.
+- Its state is the one in its heartbeats, so the event log and [checks](#checks) know it up to one heartbeat period
+  late. There is no `ecu_started`, `ecu_ended`, timing or [capture](architecture.md#replay) of it.
+- It does not affect the exit status of `boot`, except through checks. `boot` ends when every ECU that it started has.
+
+The safety ECU cannot be external. This was tested with processes on a virtual interface, not yet with a board. A
+physical interface must be configured and up before `boot` starts, which `setup-vcan.sh` does not do. Do not use a vehicle
+with a [plant](architecture.md#driving) on one, as the simulated physical signals would be sent on the real bus. Use
+only a bench setup, never the network of a vehicle that can move.
 
 ## Options and errors
 
