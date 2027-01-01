@@ -28,6 +28,7 @@ zerometal_enable_sanitizers("${ZEROMETAL_SANITIZERS}")
 add_subdirectory(src)
 add_subdirectory(ecus)
 add_subdirectory(cli)
+add_subdirectory(benchmarks)
 
 if(ZEROMETAL_BUILD_TESTS)
   enable_testing()

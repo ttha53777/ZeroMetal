@@ -9,7 +9,8 @@ physical hardware. It is initially aimed at automotive electronic control units 
 processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
 safe state. `zerometal boot` runs them and `zerometal status` shows their state. `boot`
 can also inject two faults, a crashed or a muted ECU. The braking and propulsion ECUs do not model an
-actuator. The [roadmap](docs/roadmap.md) describes what comes next.
+actuator. Timing on one virtual machine is reported in
+[docs/measurements.md](docs/measurements.md). The [roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem
 

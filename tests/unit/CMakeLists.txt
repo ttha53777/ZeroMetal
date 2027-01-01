@@ -12,6 +12,7 @@ add_executable(
   protocol_test.cpp
   safety_state_machine_test.cpp
   simulated_clock_test.cpp
+  summary_test.cpp
   vehicle_status_test.cpp
   version_test.cpp)
 target_link_libraries(
@@ -20,6 +21,7 @@ target_link_libraries(
           zerometal::fault
           zerometal::safety
           zerometal::transport
+          zerometal_benchmark_summary
           zerometal_cli_lib
           zerometal_warnings
           GTest::gtest_main)

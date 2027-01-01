@@ -35,4 +35,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # The tests share one bus, so they must not run at the same time as each other. The longest takes 30 s;
   # the timeout also ends a test whose output is held open by a process that was left behind.
   gtest_discover_tests(zerometal_socketcan_tests PROPERTIES LABELS integration RESOURCE_LOCK can_interface TIMEOUT 90)
+
+  # Checks that the measurements run, not their values.
+  add_test(NAME measure.quick COMMAND sh -c "[ -n \"$ZEROMETAL_TEST_CAN_INTERFACE\" ] || exit 77
+                                             exec \"$0\" \"$ZEROMETAL_TEST_CAN_INTERFACE\" --quick" $<TARGET_FILE:zerometal-measure>)
+  set_tests_properties(measure.quick PROPERTIES LABELS integration RESOURCE_LOCK can_interface TIMEOUT 90
+                                                SKIP_RETURN_CODE 77)
 endif()

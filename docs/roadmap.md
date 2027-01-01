@@ -1,7 +1,6 @@
 # Roadmap
 
-Milestone 1 is in progress: items 1 to 7 of its work list are implemented. Nothing else
-below is, and nothing has been measured yet.
+Milestone 1 is implemented. Milestones 2 and 3 are not started.
 
 ## Milestone 1: detect a lost controller
 
@@ -33,7 +32,7 @@ the sender's state (0 starting, 1 operational, 2 safe state) and a sequence coun
 the kind of fault (0 startup timeout, 1 heartbeat timeout) and the number of the ECU at fault, and is
 repeated every control cycle.
 
-Initial targets, to be revised once measured: control period 10 ms, heartbeat period 20 ms,
+Initial targets: control period 10 ms, heartbeat period 20 ms,
 heartbeat timeout 60 ms, startup timeout 500 ms.
 
 ### Safety states
@@ -78,7 +77,7 @@ Checked by `tests/integration/milestone_test.cpp`, except for the sanitizer runs
 
 ### Measurements
 
-Each reported with p50, p99, maximum, sample count, kernel, hardware or VM and build type:
+Results and method are in [measurements.md](measurements.md). Each reported with p50, p99, maximum, sample count, kernel, hardware or VM and build type:
 
 - Message latency: send timestamp to receive on the peer, same host monotonic clock.
 - Scheduling jitter: actual wake time minus scheduled wake time.
