@@ -61,18 +61,30 @@ TEST_F(EcuProcessTest, RejectsInvalidArguments) {
         .arguments = {interface(), "--fault", "mute@soon"}},
        {.name = "crash",
         .executable = ZEROMETAL_BRAKING_ECU,
-        .arguments = {interface(), "--fault", "crash@1s"}}}};
+        .arguments = {interface(), "--fault", "crash@1s"}},
+       {.name = "id", .executable = ZEROMETAL_BRAKING_ECU, .arguments = {interface(), "--id", "0"}},
+       {.name = "monitor",
+        .executable = ZEROMETAL_BRAKING_ECU,
+        .arguments = {interface(), "--monitor", "256"}},
+       {.name = "timeout",
+        .executable = ZEROMETAL_BRAKING_ECU,
+        .arguments = {interface(), "--heartbeat-timeout", "60"}},
+       {.name = "value", .executable = ZEROMETAL_BRAKING_ECU, .arguments = {interface(), "--id"}}}};
   std::vector<EcuExit> exits;
   ASSERT_TRUE(observe_until([&] {
     for (const auto& exit : runtime.poll()) {
       exits.push_back(exit);
     }
-    return exits.size() == 3;
+    return exits.size() == 7;
   }));
 
-  EXPECT_EQ(
-      zerometal::testing::describe(exits),
-      (std::map<std::string, std::string>{{"option", "exit 2"}, {"time", "exit 2"}, {"crash", "exit 2"}}));
+  EXPECT_EQ(zerometal::testing::describe(exits), (std::map<std::string, std::string>{{"option", "exit 2"},
+                                                                                     {"time", "exit 2"},
+                                                                                     {"crash", "exit 2"},
+                                                                                     {"id", "exit 2"},
+                                                                                     {"monitor", "exit 2"},
+                                                                                     {"timeout", "exit 2"},
+                                                                                     {"value", "exit 2"}}));
 }
 
 }  // namespace

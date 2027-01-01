@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <optional>
 #include <string>
 
@@ -49,9 +50,8 @@ class MilestoneFaultTest : public MilestoneTest, public ::testing::WithParamInte
 
 TEST_P(MilestoneFaultTest, LeadsToSafeStateRequest) {
   const auto& [kind, name, ecu, survivor] = GetParam();
-  ChildProcess boot{
-      ZEROMETAL_CLI,
-      {"boot", "--interface", interface(), "--duration", "1s", "--fault", kind + ":" + name + "@500ms"}};
+  ChildProcess boot{ZEROMETAL_CLI,
+                    {"boot", "--interface", interface(), "--fault", kind + ":" + name + "@500ms"}};
   ASSERT_TRUE(observe_all_operational());
   ASSERT_EQ(request(), std::nullopt);
 
@@ -61,6 +61,7 @@ TEST_P(MilestoneFaultTest, LeadsToSafeStateRequest) {
     return in_state(EcuId::safety, EcuState::safe_state) && in_state(survivor, EcuState::safe_state);
   }));
 
+  boot.signal(SIGINT);
   EXPECT_EQ(wait_for_exit(boot), success);
   // The bus never hears that a muted ECU entered its safe state as well.
   EXPECT_TRUE(in_state(ecu, EcuState::operational));

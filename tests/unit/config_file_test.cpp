@@ -1,0 +1,189 @@
+#include "config_file.hpp"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace std::chrono_literals;
+using namespace zerometal;
+using cli::ConfigError;
+using cli::EcuConfig;
+using cli::EcuFault;
+using cli::load_config;
+using cli::parse_config;
+
+/// The message of the error, or an empty string if there is none.
+std::string error_of(std::string_view text) {
+  try {
+    static_cast<void>(parse_config(text));
+    return "";
+  } catch (const ConfigError& error) {
+    return error.what();
+  }
+}
+
+std::string with_ecus(const std::string& ecus) { return R"({"ecus": [)" + ecus + "]}"; }
+
+const std::string safety = R"({"name": "safety", "id": 1, "controller": "safety"})";
+
+TEST(ParseConfig, ReadsEveryKey) {
+  const auto options = parse_config(R"({
+    "interface": "vcan7",
+    "duration": "30s",
+    "timeouts": {"startup": "2s", "heartbeat": "100ms"},
+    "faults": ["drop:rear_brakes@1s=30%", "crash:monitor-1@2s"],
+    "ecus": [
+      {"name": "rear_brakes", "id": 255, "controller": "braking"},
+      {"name": "monitor-1", "id": 9, "controller": "safety"}
+    ]
+  })");
+
+  EXPECT_EQ(options.interface, "vcan7");
+  EXPECT_EQ(options.duration, 30s);
+  EXPECT_EQ(options.vehicle.timeouts.startup, 2s);
+  EXPECT_EQ(options.vehicle.timeouts.heartbeat, 100ms);
+  EXPECT_EQ(options.vehicle.timeouts.max_step, cli::built_in_vehicle().timeouts.max_step);
+  EXPECT_EQ(options.vehicle.ecus,
+            (std::vector{EcuConfig{.name = "rear_brakes", .id = EcuId{255}, .controller = "braking"},
+                         EcuConfig{.name = "monitor-1", .id = EcuId{9}, .controller = "safety"}}));
+  EXPECT_EQ(options.faults,
+            (std::vector{
+                EcuFault{.ecu = "rear_brakes", .fault = {.kind = FaultKind::drop, .time = 1s, .percent = 30}},
+                EcuFault{.ecu = "monitor-1", .fault = {.kind = FaultKind::crash, .time = 2s}}}));
+}
+
+TEST(ParseConfig, KeepsDefaultsForWhatIsLeftOut) {
+  const auto options = parse_config(R"({"timeouts": {"heartbeat": "21ms"}})");
+  const auto built_in = cli::built_in_vehicle();
+
+  EXPECT_EQ(options.interface, "vcan0");
+  EXPECT_EQ(options.duration, std::nullopt);
+  EXPECT_EQ(options.vehicle.timeouts.startup, built_in.timeouts.startup);
+  EXPECT_EQ(options.vehicle.timeouts.heartbeat, 21ms);
+  EXPECT_EQ(options.vehicle.ecus, built_in.ecus);
+  EXPECT_TRUE(options.faults.empty());
+}
+
+TEST(ParseConfig, ExplainsWhatIsWrong) {
+  const std::vector<std::pair<std::string, std::string>> cases{
+      {"[]", "must be an object"},
+      {R"({"ecu": []})", R"(unknown key "ecu")"},
+      {R"({"interface": "a", "interface": "b"})", R"(the key "interface" is given twice in one object)"},
+      {R"({"interface": ""})", "interface: must be a string that is not empty"},
+      {R"({"interface": 0})", "interface: must be a string that is not empty"},
+      {R"({"duration": 30})", "duration: must be a string that is not empty"},
+      {R"({"duration": "30"})", R"(duration: must be a time such as "500ms" or "30s")"},
+      {R"({"timeouts": "60ms"})", "timeouts: must be an object"},
+      {R"({"timeouts": {"step": "1s"}})", R"(timeouts: unknown key "step")"},
+      {R"({"timeouts": {"startup": "0s"}})", R"(timeouts.startup: must be a time such as "500ms" or "30s")"},
+      {R"({"timeouts": {"heartbeat": "20ms"}})",
+       "timeouts.heartbeat: must be longer than the heartbeat period, 20ms"},
+      {R"({"faults": "crash:braking@1s"})", "faults: must be an array"},
+      {R"({"faults": ["mute:braking@1s", "crash:steering@1s"]})",
+       R"(faults[1]: invalid fault or unknown ECU: "crash:steering@1s")"},
+  };
+  for (const auto& [text, message] : cases) {
+    EXPECT_EQ(error_of(text), message) << text;
+  }
+}
+
+TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
+  const std::string one_safety =
+      R"(ecus: must have exactly one ECU with the controller "safety", and at least one other)";
+  const std::string bad_id = "ecus[1].id: must be a whole number from 1 to 255";
+  const std::string bad_name = "ecus[1].name: must be at most 32 letters, digits, '-' or '_'";
+  const std::vector<std::pair<std::string, std::string>> cases{
+      {"", one_safety},
+      {safety, one_safety},
+      {R"({"name": "a", "id": 2, "controller": "braking"})", one_safety},
+      {safety + R"(, {"name": "a", "id": 2, "controller": "safety"})", one_safety},
+      {safety + ", 2", "ecus[1]: must be an object"},
+      {safety + R"(, {"name": "a", "id": 2})", R"(ecus[1]: missing key "controller")"},
+      {safety + R"(, {"name": "a", "id": 2, "controller": "braking", "x": 1})",
+       R"(ecus[1]: unknown key "x")"},
+      {safety + R"(, {"name": "a", "id": 2, "controller": "steering"})",
+       R"(ecus[1].controller: must be "safety", "braking" or "propulsion")"},
+      {safety + R"(, {"name": "safety", "id": 2, "controller": "braking"})",
+       R"(ecus[1].name: another ECU is already called "safety")"},
+      {safety + R"(, {"name": "a", "id": 1, "controller": "braking"})",
+       "ecus[1].id: another ECU already has this id"},
+      {safety + R"(, {"name": "a", "id": 0, "controller": "braking"})", bad_id},
+      {safety + R"(, {"name": "a", "id": 256, "controller": "braking"})", bad_id},
+      {safety + R"(, {"name": "a", "id": -1, "controller": "braking"})", bad_id},
+      {safety + R"(, {"name": "a", "id": 2.0, "controller": "braking"})", bad_id},
+      {safety + R"(, {"name": "a", "id": "2", "controller": "braking"})", bad_id},
+      {safety + R"(, {"name": "a:b", "id": 2, "controller": "braking"})", bad_name},
+      {safety + R"(, {"name": ")" + std::string(33, 'a') + R"(", "id": 2, "controller": "braking"})",
+       bad_name},
+  };
+  for (const auto& [ecus, message] : cases) {
+    EXPECT_EQ(error_of(with_ecus(ecus)), message) << ecus;
+  }
+}
+
+TEST(ParseConfig, LocatesSyntaxErrors) {
+  for (const std::string_view text : {"", "{", R"({"interface": "a",})", "{} {}", "{/* */}", "\xff"}) {
+    EXPECT_TRUE(error_of(text).starts_with("parse error at line 1, column ")) << text << error_of(text);
+  }
+  EXPECT_TRUE(error_of("{\n\"interface\" 1}").starts_with("parse error at line 2, column "));
+}
+
+TEST(ParseConfig, AcceptsTheSameKeyInDifferentObjects) {
+  EXPECT_EQ(error_of(with_ecus(safety + R"(, {"name": "a", "id": 2, "controller": "braking"})")), "");
+}
+
+TEST(LoadConfig, NamesTheFileInErrors) {
+  const auto message_of = [](const std::string& path) -> std::string {
+    try {
+      static_cast<void>(load_config(path));
+      return "";
+    } catch (const ConfigError& error) {
+      return error.what();
+    }
+  };
+  const auto directory = std::filesystem::path{::testing::TempDir()} / "zerometal_config_file_test";
+  std::filesystem::create_directories(directory);
+  const auto large = (directory / "large.json").string();
+  std::ofstream{large} << std::string(std::size_t{1024} * 1024 + 1, ' ');
+  const auto invalid = (directory / "invalid.json").string();
+  std::ofstream{invalid} << "[]";
+
+  EXPECT_EQ(message_of((directory / "missing.json").string()),
+            (directory / "missing.json").string() + ": cannot be read");
+  EXPECT_EQ(message_of(directory.string()), directory.string() + ": cannot be read");
+  EXPECT_EQ(message_of(large), large + ": is larger than 1 MiB");
+  EXPECT_EQ(message_of(invalid), invalid + ": must be an object");
+
+  std::filesystem::remove_all(directory);
+}
+
+TEST(ExampleConfigs, AreValid) {
+  std::size_t count = 0;
+  for (const auto& entry : std::filesystem::directory_iterator{ZEROMETAL_CONFIGS}) {
+    EXPECT_EQ(find_conflict(load_config(entry.path().string())), std::nullopt) << entry.path();
+    ++count;
+  }
+  EXPECT_GT(count, 0U);
+}
+
+TEST(ExampleConfigs, DefaultDescribesTheBuiltInVehicle) {
+  const auto options = load_config(ZEROMETAL_CONFIGS "/default.json");
+  const cli::BootOptions defaults;
+
+  EXPECT_EQ(options.interface, defaults.interface);
+  EXPECT_EQ(options.duration, defaults.duration);
+  EXPECT_EQ(options.vehicle.ecus, defaults.vehicle.ecus);
+  EXPECT_EQ(options.vehicle.timeouts.startup, defaults.vehicle.timeouts.startup);
+  EXPECT_EQ(options.vehicle.timeouts.heartbeat, defaults.vehicle.timeouts.heartbeat);
+}
+
+}  // namespace

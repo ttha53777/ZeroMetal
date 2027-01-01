@@ -93,7 +93,11 @@ cd ~/build/debug/bin
 pkill -KILL -f zerometal-braking    # the others report "safe state"
 ```
 
-Each ECU can also be run on its own, for example `./zerometal-safety vcan0`.
+Each ECU can also be run on its own, for example `./zerometal-safety vcan0`. It then takes its place in the
+built-in vehicle; run it without arguments to see the options that change this.
+
+To run another vehicle, pass a [configuration file](configuration.md):
+`./zerometal boot <repository>/configs/split-brakes.json`.
 
 `candump vcan0` shows the heartbeats (`101` to `103`) and, after the kill, the safe-state request
 (`010`).

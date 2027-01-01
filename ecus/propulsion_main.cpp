@@ -1,12 +1,11 @@
-#include <memory>
+#include <array>
 
 #include "actuator_controller.hpp"
-#include "vehicle.hpp"
-#include "zerometal/ecu_main.hpp"
+#include "bundled_ecu_main.hpp"
 
 int main(int argc, char** argv) {
-  using namespace zerometal;
-  return ecu_main(argc, argv, {.id = EcuId::propulsion, .name = "propulsion"}, [](TimePoint start) {
-    return std::make_unique<ecus::ActuatorController>(ecus::safety_timeouts, start);
-  });
+  using namespace zerometal::ecus;
+  return bundled_ecu_main<ActuatorController>(argc, argv,
+                                              {.id = zerometal::EcuId::propulsion, .name = "propulsion"},
+                                              std::array{zerometal::EcuId::safety});
 }

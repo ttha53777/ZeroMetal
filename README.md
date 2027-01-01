@@ -8,8 +8,9 @@ physical hardware. It is initially aimed at automotive electronic control units 
 **Status: early development.** Three virtual ECUs (braking, propulsion, safety) run as separate
 processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
 safe state. `zerometal boot` runs them and `zerometal status` shows their state. `boot`
-can also inject faults: an ECU that crashes or falls silent, and frames that are lost, malformed or late. The braking and propulsion ECUs do not model an
-actuator. Timing on one virtual machine is reported in
+can also inject faults: an ECU that crashes or falls silent, and frames that are lost, malformed or late. A
+[JSON file](docs/configuration.md) can describe a vehicle with other ECUs, timeouts and faults, built from
+the same three controllers. The braking and propulsion ECUs do not model an actuator. Timing on one virtual machine is reported in
 [docs/measurements.md](docs/measurements.md). The [roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem
@@ -65,9 +66,10 @@ sudo scripts/setup-vcan.sh                                            # creates 
 ./build/Linux/debug/bin/zerometal boot                                # runs until Ctrl-C
 ./build/Linux/debug/bin/zerometal status                              # in another shell
 ./build/Linux/debug/bin/zerometal boot --duration 2s --fault crash:braking@1s
+./build/Linux/debug/bin/zerometal boot configs/split-brakes.json     # four ECUs, one of which crashes
 ```
 
-The first configure downloads GoogleTest. Other presets are `release`, `asan-ubsan`, `tsan` and
+The first configure downloads GoogleTest and nlohmann/json. Other presets are `release`, `asan-ubsan`, `tsan` and
 `tidy`. See [docs/development.md](docs/development.md) for details, including how to run the ECUs and the Linux VM needed
 for virtual CAN on macOS.
 

@@ -13,6 +13,8 @@
 
 namespace {
 
+constexpr std::string_view split_brakes = ZEROMETAL_CONFIGS "/split-brakes.json";
+
 struct Result {
   int status;
   std::string out;
@@ -55,7 +57,14 @@ TEST(Cli, RejectsInvalidCommandLines) {
   const std::vector<std::pair<Args, std::string>> cases{
       {{"launch"}, "unknown command: launch"},
       {{"--version", "boot"}, "unknown command: --version"},
-      {{"boot", "vehicle.yaml"}, "unknown option: vehicle.yaml"},
+      {{"boot", "missing.json"}, "missing.json: cannot be read"},
+      {{"status", "missing.json"}, "missing.json: cannot be read"},
+      {{"boot", "--duration", "1s", "vehicle.json"}, "unknown option: vehicle.json"},
+      {{"boot", split_brakes, "--fault", "mute:braking@1s"}, "invalid fault: mute:braking@1s"},
+      {{"boot", split_brakes, "--fault", "crash:rear-brakes@1s"},
+       "invalid faults: the same fault is given twice for rear-brakes"},
+      {{"boot", split_brakes, "--duration", "2s"},
+       "invalid faults: the fault at 2s is not before the end of the run"},
       {{"boot", "--interface"}, "missing value for --interface"},
       {{"boot", "--interface", ""}, "missing value for --interface"},
       {{"boot", "--duration", "soon"}, "invalid duration: soon"},

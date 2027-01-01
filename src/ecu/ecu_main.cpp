@@ -1,6 +1,7 @@
 #include "zerometal/ecu_main.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <csignal>
 #include <exception>
 #include <iostream>
@@ -9,8 +10,10 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include "zerometal/duration.hpp"
 #include "zerometal/ecu.hpp"
 #include "zerometal/fault.hpp"
 #include "zerometal/faulty_transport.hpp"
@@ -37,20 +40,72 @@ void log(const std::string& name, std::string_view message) {
 
 struct Arguments {
   std::string interface;
+  EcuOptions options;
   std::vector<Fault> faults;  ///< In the order in which they are to be injected.
 };
 
-std::optional<Arguments> parse(std::span<char* const> arguments) {
+/// Parses `1` to `255`.
+std::optional<EcuId> parse_id(std::string_view text) {
+  std::uint8_t id = 0;
+  const auto* const end = text.data() + text.size();
+  const auto [parsed_to, error] = std::from_chars(text.data(), end, id);
+  if (error != std::errc{} || parsed_to != end || id == 0) {
+    return std::nullopt;
+  }
+  return EcuId{id};
+}
+
+/// Stores a parsed value, or returns false if there is none.
+template <typename T>
+bool assign(T& target, const std::optional<T>& value) {
+  if (value) {
+    target = *value;
+  }
+  return value.has_value();
+}
+
+/// Applies one option other than `--monitor`. Returns false if it is unknown or its value is invalid.
+bool apply(std::string_view option, std::string_view value, Arguments& result) {
+  auto& options = result.options;
+  if (option == "--id") {
+    return assign(options.id, parse_id(value));
+  }
+  if (option == "--name") {
+    options.name = value;
+    return !value.empty();
+  }
+  if (option == "--startup-timeout") {
+    return assign(options.startup_timeout, parse_duration(value));
+  }
+  if (option == "--heartbeat-timeout") {
+    return assign(options.heartbeat_timeout, parse_duration(value));
+  }
+  const auto fault = parse_fault(value);
+  if (option != "--fault" || !fault || fault->kind == FaultKind::crash) {
+    return false;
+  }
+  result.faults.push_back(*fault);
+  return true;
+}
+
+std::optional<Arguments> parse(std::span<char* const> arguments, const EcuOptions& defaults) {
   if (arguments.size() < 2 || arguments.size() % 2 != 0) {
     return std::nullopt;
   }
-  Arguments result{.interface = arguments[1], .faults = {}};
+  Arguments result{.interface = arguments[1], .options = defaults, .faults = {}};
+  std::vector<EcuId> monitored;
   for (auto rest = arguments.subspan(2); !rest.empty(); rest = rest.subspan(2)) {
-    const auto fault = parse_fault(rest[1]);
-    if (std::string_view{rest[0]} != "--fault" || !fault || fault->kind == FaultKind::crash) {
+    const std::string_view option{rest[0]};
+    if (option != "--monitor") {
+      if (!apply(option, rest[1], result)) {
+        return std::nullopt;
+      }
+    } else if (!assign(monitored.emplace_back(), parse_id(rest[1]))) {
       return std::nullopt;
     }
-    result.faults.push_back(*fault);
+  }
+  if (!monitored.empty()) {
+    result.options.monitored = std::move(monitored);
   }
   std::ranges::stable_sort(result.faults, {}, &Fault::time);
   return result;
@@ -68,12 +123,13 @@ void sleep_until(TimePoint time, FaultyTransport& transport) {
   std::this_thread::sleep_until(time);
 }
 
-void run(const Arguments& arguments, const EcuOptions& options, const ControllerFactory& make_controller) {
+void run(const Arguments& arguments, const ControllerFactory& make_controller) {
+  const auto& options = arguments.options;
   SocketCanTransport bus{arguments.interface};
   // Seeded by ECU, so that a fault given to several ECUs does not hit the same frames of each.
   FaultyTransport transport{bus, static_cast<std::uint32_t>(options.id)};
   const auto start = monotonic_now();
-  const auto controller = make_controller(start);
+  const auto controller = make_controller(options, start);
   Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};
   PeriodicSchedule schedule{start, options.control_period};
 
@@ -100,21 +156,24 @@ void run(const Arguments& arguments, const EcuOptions& options, const Controller
 
 }  // namespace
 
-int ecu_main(int argc, char** argv, const EcuOptions& options, const ControllerFactory& make_controller) {
-  const auto arguments = parse(std::span{argv, static_cast<std::size_t>(argc)});
+int ecu_main(int argc, char** argv, const EcuOptions& defaults, const ControllerFactory& make_controller) {
+  const auto arguments = parse(std::span{argv, static_cast<std::size_t>(argc)}, defaults);
   if (!arguments) {
-    std::cerr << "Usage: zerometal-" << options.name << " <can-interface> [--fault <fault>]...\n";
+    std::cerr << "Usage: zerometal-" << defaults.name
+              << " <can-interface> [--id <1-255>] [--name <name>] [--monitor <1-255>]...\n"
+                 "       [--startup-timeout <time>] [--heartbeat-timeout <time>] [--fault <fault>]...\n";
     return 2;
   }
+  const auto& name = arguments->options.name;
   if (std::signal(SIGTERM, request_stop) == SIG_ERR || std::signal(SIGINT, request_stop) == SIG_ERR) {
-    log(options.name, "cannot install signal handlers");
+    log(name, "cannot install signal handlers");
     return 1;
   }
   try {
-    run(*arguments, options, make_controller);
+    run(*arguments, make_controller);
     return 0;
   } catch (const std::exception& error) {
-    log(options.name, error.what());
+    log(name, error.what());
     return 1;
   }
 }

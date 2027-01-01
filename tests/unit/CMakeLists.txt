@@ -3,6 +3,7 @@ add_executable(
   boot_options_test.cpp
   can_frame_test.cpp
   cli_test.cpp
+  config_file_test.cpp
   duration_test.cpp
   ecu_test.cpp
   fault_test.cpp
@@ -26,7 +27,8 @@ target_link_libraries(
           zerometal_cli_lib
           zerometal_warnings
           GTest::gtest_main)
-target_compile_definitions(zerometal_unit_tests PRIVATE ZEROMETAL_EXPECTED_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(zerometal_unit_tests PRIVATE ZEROMETAL_EXPECTED_VERSION="${PROJECT_VERSION}"
+                                                        ZEROMETAL_CONFIGS="${PROJECT_SOURCE_DIR}/configs")
 zerometal_enable_static_analysis(zerometal_unit_tests)
 
 gtest_discover_tests(zerometal_unit_tests PROPERTIES LABELS unit)

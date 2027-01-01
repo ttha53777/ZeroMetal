@@ -2,25 +2,22 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <iomanip>
+#include <iterator>
 #include <ostream>
 #include <string>
-
-#include "vehicle.hpp"
+#include <utility>
+#include <vector>
 
 namespace zerometal::cli {
-namespace {
 
-std::string name_of(EcuId id) {
-  for (const auto& ecu : ecus::vehicle) {
-    if (ecu.id == id) {
-      return std::string{ecu.name};
-    }
-  }
-  return "ECU " + std::to_string(static_cast<unsigned int>(id));
+VehicleStatus::VehicleStatus(VehicleConfig vehicle) : vehicle_{std::move(vehicle)} {}
+
+std::string VehicleStatus::name_of(EcuId id) const {
+  const auto ecu = std::ranges::find(vehicle_.ecus, id, &EcuConfig::id);
+  return ecu != vehicle_.ecus.end() ? ecu->name : "ECU " + std::to_string(static_cast<unsigned int>(id));
 }
-
-}  // namespace
 
 void VehicleStatus::on_frame(const CanFrame& frame, TimePoint now) {
   if (const auto heartbeat = decode_heartbeat(frame)) {
@@ -31,21 +28,32 @@ void VehicleStatus::on_frame(const CanFrame& frame, TimePoint now) {
 }
 
 bool VehicleStatus::operational(TimePoint now) const {
-  return !request_ && std::ranges::all_of(ecus::vehicle, [&](const ecus::VehicleEcu& ecu) {
+  return !request_ && std::ranges::all_of(vehicle_.ecus, [&](const EcuConfig& ecu) {
     const auto entry = heartbeats_.find(ecu.id);
     return entry != heartbeats_.end() && entry->second.state == EcuState::operational &&
-           now - entry->second.time < ecus::safety_timeouts.heartbeat;
+           now - entry->second.time < vehicle_.timeouts.heartbeat;
   });
 }
 
 void VehicleStatus::print(std::ostream& out, TimePoint now) const {
-  constexpr int name_width = 12;
+  std::vector<EcuId> ids;
+  std::ranges::transform(vehicle_.ecus, std::back_inserter(ids), &EcuConfig::id);
+  for (const auto& [id, heartbeat] : heartbeats_) {
+    if (std::ranges::find(vehicle_.ecus, id, &EcuConfig::id) == vehicle_.ecus.end()) {
+      ids.push_back(id);
+    }
+  }
+  std::size_t longest_name = 0;
+  for (const auto id : ids) {
+    longest_name = std::max(longest_name, name_of(id).size());
+  }
+  const int name_width = static_cast<int>(longest_name) + 2;
   constexpr int state_width = 13;
   out << std::left << std::setw(name_width) << "ECU" << std::setw(state_width) << "STATE"
       << "LAST HEARTBEAT\n";
-  for (const auto& ecu : ecus::vehicle) {
-    out << std::setw(name_width) << ecu.name << std::setw(state_width);
-    const auto entry = heartbeats_.find(ecu.id);
+  for (const auto id : ids) {
+    out << std::setw(name_width) << name_of(id) << std::setw(state_width);
+    const auto entry = heartbeats_.find(id);
     if (entry == heartbeats_.end()) {
       out << "unknown" << "none heard\n";
       continue;

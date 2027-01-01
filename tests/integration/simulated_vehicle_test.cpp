@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -80,7 +81,8 @@ class Vehicle {
 
  private:
   static std::unique_ptr<Controller> make_actuator() {
-    return std::make_unique<ecus::ActuatorController>(ecus::safety_timeouts, TimePoint{});
+    return std::make_unique<ecus::ActuatorController>(std::array{EcuId::safety}, ecus::safety_timeouts,
+                                                      TimePoint{});
   }
 
   SimulatedClock clock_;

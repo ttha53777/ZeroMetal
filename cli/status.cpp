@@ -4,23 +4,22 @@
 
 #include "cli.hpp"
 #include "commands.hpp"
-#include "vehicle.hpp"
 #include "vehicle_status.hpp"
 #include "zerometal/observed_time.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
 namespace zerometal::cli {
 
-int status(const std::string& interface, std::ostream& out) {
+int status(const BootOptions& options, std::ostream& out) {
   using std::chrono::steady_clock;
   constexpr std::chrono::milliseconds listening_time{200};  // Ten heartbeat periods.
   constexpr std::chrono::milliseconds poll_interval{1};
 
-  SocketCanTransport bus{interface};
-  VehicleStatus vehicle;
+  SocketCanTransport bus{options.interface};
+  VehicleStatus vehicle{options.vehicle};
   const TimePoint start = steady_clock::now();
   // Like the ECUs, does not mistake a pause of this process for their silence.
-  ObservedTime time{start, ecus::safety_timeouts.max_step};
+  ObservedTime time{start, options.vehicle.timeouts.max_step};
   TimePoint now = start;
   for (; now < start + listening_time; now = time.advance(steady_clock::now())) {
     if (const auto frame = bus.receive()) {

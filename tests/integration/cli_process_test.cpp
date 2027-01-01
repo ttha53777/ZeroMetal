@@ -4,6 +4,9 @@
 
 #include <chrono>
 #include <csignal>
+#include <filesystem>
+#include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -103,16 +106,88 @@ TEST_F(CliProcessTest, MissingInterfaceIsAnError) {
   EXPECT_EQ(wait_for_exit(status), failure);
 }
 
+class ConfiguredVehicleTest : public CliProcessTest {
+ protected:
+  void TearDown() override {
+    std::error_code ignored;
+    std::filesystem::remove(path(), ignored);
+  }
+
+  /// Writes a configuration for the interface under test, with a safety ECU, two brakes and `more` keys.
+  void write_config(const std::string& more) const {
+    std::ofstream{path()} << R"({"interface": ")" << interface() << R"(", "ecus": [
+      {"name": "monitor", "id": 20, "controller": "safety"},
+      {"name": "front", "id": 21, "controller": "braking"},
+      {"name": "rear", "id": 22, "controller": "braking"}], )"
+                          << more << "}";
+  }
+
+  /// Differs between test runs in progress, which use different interfaces.
+  [[nodiscard]] std::string path() const {
+    return ::testing::TempDir() + "zerometal_vehicle_" + interface() + ".json";
+  }
+
+  bool observe_all_in(EcuState state) {
+    return observe_until([&] {
+      return in_state(EcuId{20}, state) && in_state(EcuId{21}, state) && in_state(EcuId{22}, state);
+    });
+  }
+};
+
+TEST_F(ConfiguredVehicleTest, RunsTheEcusInTheFile) {
+  write_config(R"("faults": ["mute:rear@1s"])");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+
+  const std::string file = path();
+  const std::vector<std::string_view> args{"status", file};
+  std::ostringstream out;
+  std::ostringstream err;
+  EXPECT_EQ(cli::run(args, out, err), cli::exit_success) << out.str() << err.str();
+  EXPECT_NE(out.str().find("\nrear     operational"), std::string::npos) << out.str();
+
+  EXPECT_TRUE(observe_until([&] { return in_state(EcuId{21}, EcuState::safe_state); }));
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId{22}}));
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(ConfiguredVehicleTest, LosingTheSafetyEcuPutsTheOthersInSafeState) {
+  write_config(R"("faults": ["crash:monitor@500ms"])");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+
+  EXPECT_TRUE(observe_until([&] {
+    return in_state(EcuId{21}, EcuState::safe_state) && in_state(EcuId{22}, EcuState::safe_state);
+  }));
+  EXPECT_EQ(request(), std::nullopt);
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(ConfiguredVehicleTest, PassesTheTimeoutsToTheEcus) {
+  // With the default timeout of 60 ms, this delay leads to a safe state; see FrameFaultTest.
+  write_config(
+      R"("duration": "1s", "timeouts": {"heartbeat": "600ms"}, "faults": ["delay:rear@300ms=200ms"])");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+
+  EXPECT_EQ(wait_for_exit(boot), success);
+  EXPECT_EQ(request(), std::nullopt);
+  EXPECT_TRUE(in_state(EcuId{20}, EcuState::operational));
+}
+
 class FrameFaultTest : public CliProcessTest, public ::testing::WithParamInterface<std::string> {};
 
 TEST_P(FrameFaultTest, LeadsToSafeState) {
-  ChildProcess boot{ZEROMETAL_CLI,
-                    {"boot", "--interface", interface(), "--duration", "1s", "--fault", GetParam()}};
+  // No duration: an ECU that starts late also injects its fault late, perhaps after the end of a short run.
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface(), "--fault", GetParam()}};
   ASSERT_TRUE(observe_all_operational());
   ASSERT_EQ(request(), std::nullopt);
 
   EXPECT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
   EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+  boot.signal(SIGINT);
   EXPECT_EQ(wait_for_exit(boot), success);
 }
 

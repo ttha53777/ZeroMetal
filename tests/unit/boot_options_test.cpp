@@ -14,9 +14,13 @@ using namespace std::chrono_literals;
 using zerometal::Duration;
 using zerometal::FaultKind;
 using zerometal::cli::BootOptions;
+using zerometal::cli::built_in_vehicle;
 using zerometal::cli::EcuFault;
 using zerometal::cli::find_conflict;
-using zerometal::cli::parse_ecu_fault;
+
+std::optional<EcuFault> parse_ecu_fault(std::string_view text) {
+  return zerometal::cli::parse_ecu_fault(text, built_in_vehicle());
+}
 
 TEST(ParseEcuFault, AcceptsFaultsOfKnownEcus) {
   EXPECT_EQ(parse_ecu_fault("crash:braking@2s"),
@@ -34,7 +38,8 @@ TEST(ParseEcuFault, RejectsEverythingElse) {
 }
 
 BootOptions options_with(const std::vector<std::string_view>& faults, std::optional<Duration> duration) {
-  BootOptions options{.interface = "vcan0", .duration = duration, .faults = {}};
+  BootOptions options;
+  options.duration = duration;
   for (const auto text : faults) {
     options.faults.push_back(*parse_ecu_fault(text));
   }

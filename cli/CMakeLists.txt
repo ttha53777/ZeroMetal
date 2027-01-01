@@ -1,10 +1,10 @@
 # Command handling lives in a library so it can be tested without spawning a process.
-add_library(zerometal_cli_lib boot_options.cpp cli.cpp vehicle_status.cpp)
+add_library(zerometal_cli_lib boot_options.cpp cli.cpp config_file.cpp vehicle_config.cpp vehicle_status.cpp)
 target_include_directories(zerometal_cli_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(
   zerometal_cli_lib
-  PUBLIC zerometal::ecu zerometal::fault
-  PRIVATE zerometal_ecus zerometal_warnings)
+  PUBLIC zerometal::ecu zerometal::fault zerometal::safety
+  PRIVATE nlohmann_json::nlohmann_json zerometal_ecus zerometal_warnings)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(zerometal_cli_lib PRIVATE boot.cpp status.cpp)
   target_link_libraries(zerometal_cli_lib PRIVATE zerometal::runtime)

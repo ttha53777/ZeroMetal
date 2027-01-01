@@ -14,10 +14,13 @@ struct VehicleEcu {
   std::string_view name;  ///< The executable is called `zerometal-<name>`.
 };
 
-/// Every ECU of the vehicle, in the order they are started.
+/// Every ECU of the built-in vehicle, in the order they are started.
 inline constexpr std::array vehicle{VehicleEcu{.id = EcuId::safety, .name = "safety"},
                                     VehicleEcu{.id = EcuId::braking, .name = "braking"},
                                     VehicleEcu{.id = EcuId::propulsion, .name = "propulsion"}};
+
+/// The executable that watches all the other ECUs, which in turn watch it.
+inline constexpr std::string_view safety_controller = "safety";
 
 /// The ECUs that the safety ECU monitors.
 inline constexpr std::array monitored_ecus{EcuId::braking, EcuId::propulsion};

@@ -18,7 +18,7 @@ void hear(cli::VehicleStatus& vehicle, EcuId sender, EcuState state, TimePoint t
 }
 
 cli::VehicleStatus operational_vehicle() {
-  cli::VehicleStatus vehicle;
+  cli::VehicleStatus vehicle{cli::built_in_vehicle()};
   hear(vehicle, EcuId::safety, EcuState::operational, start);
   hear(vehicle, EcuId::braking, EcuState::operational, start);
   hear(vehicle, EcuId::propulsion, EcuState::operational, start);
@@ -57,14 +57,14 @@ TEST(VehicleStatus, NotOperationalAfterSafeStateRequest) {
 }
 
 TEST(VehicleStatus, NotOperationalIfAnEcuWasNotHeard) {
-  cli::VehicleStatus vehicle;
+  cli::VehicleStatus vehicle{cli::built_in_vehicle()};
   hear(vehicle, EcuId::safety, EcuState::operational, start);
   hear(vehicle, EcuId::braking, EcuState::operational, start);
   EXPECT_FALSE(vehicle.operational(start));
 }
 
 TEST(VehicleStatus, PrintsEveryEcuAndTheRequest) {
-  cli::VehicleStatus vehicle;
+  cli::VehicleStatus vehicle{cli::built_in_vehicle()};
   hear(vehicle, EcuId::safety, EcuState::safe_state, start + 88ms);
   hear(vehicle, EcuId::propulsion, EcuState::operational, start);
   vehicle.on_frame(encode(SafeStateRequest{.kind = SafetyFaultKind::startup_timeout, .ecu = EcuId::braking}),
@@ -78,8 +78,27 @@ TEST(VehicleStatus, PrintsEveryEcuAndTheRequest) {
             "Safe state requested: braking startup timeout\n");
 }
 
+TEST(VehicleStatus, UsesTheConfiguredVehicle) {
+  cli::VehicleStatus vehicle{
+      {.ecus = {{.name = "s", .id = EcuId{7}, .controller = "safety"},
+                {.name = "a-rather-long-name", .id = EcuId{8}, .controller = "braking"}},
+       .timeouts = {.startup = 1s, .heartbeat = 200ms}}};
+  hear(vehicle, EcuId{7}, EcuState::operational, start);
+  hear(vehicle, EcuId{8}, EcuState::operational, start);
+  hear(vehicle, EcuId{2}, EcuState::starting, start);
+
+  // An ECU that is not part of the vehicle is listed but does not count.
+  EXPECT_TRUE(vehicle.operational(start + 199ms));
+  EXPECT_FALSE(vehicle.operational(start + 200ms));
+  EXPECT_EQ(print(vehicle, start + 5ms),
+            "ECU                 STATE        LAST HEARTBEAT\n"
+            "s                   operational  5 ms ago\n"
+            "a-rather-long-name  operational  5 ms ago\n"
+            "ECU 2               starting     5 ms ago\n");
+}
+
 TEST(VehicleStatus, NamesAnUnknownEcuByNumber) {
-  cli::VehicleStatus vehicle;
+  cli::VehicleStatus vehicle{cli::built_in_vehicle()};
   vehicle.on_frame(encode(SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId{9}}),
                    start);
 

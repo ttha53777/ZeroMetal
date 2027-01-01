@@ -14,6 +14,7 @@
 #include "cli.hpp"
 #include "commands.hpp"
 #include "vehicle.hpp"
+#include "zerometal/duration.hpp"
 #include "zerometal/fault.hpp"
 #include "zerometal/observed_time.hpp"
 #include "zerometal/protocol.hpp"
@@ -57,19 +58,36 @@ bool has_ecus(const std::string& interface) {
   return false;
 }
 
+std::string to_text(EcuId id) { return std::to_string(static_cast<unsigned int>(id)); }
+
 std::vector<EcuProcessSpec> vehicle_processes(const BootOptions& options) {
   const auto directory = std::filesystem::read_symlink("/proc/self/exe").parent_path();
   std::vector<EcuProcessSpec> processes;
-  for (const auto& ecu : ecus::vehicle) {
-    const std::string name{ecu.name};
-    std::vector<std::string> arguments{options.interface};
+  const auto& [vehicle, timeouts] = options.vehicle;
+  for (const auto& [name, id, controller] : vehicle) {
+    std::vector<std::string> arguments{options.interface,
+                                       "--id",
+                                       to_text(id),
+                                       "--name",
+                                       name,
+                                       "--startup-timeout",
+                                       format_duration(timeouts.startup),
+                                       "--heartbeat-timeout",
+                                       format_duration(timeouts.heartbeat)};
+    // The safety ECU watches every other one, and they watch it.
+    for (const auto& peer : vehicle) {
+      if ((controller == ecus::safety_controller) != (peer.controller == ecus::safety_controller)) {
+        arguments.insert(arguments.end(), {"--monitor", to_text(peer.id)});
+      }
+    }
     for (const auto& [target, fault] : options.faults) {
       if (target == name && fault.kind != FaultKind::crash) {
         arguments.insert(arguments.end(), {"--fault", format_fault(fault)});
       }
     }
-    processes.push_back(
-        {.name = name, .executable = directory / ("zerometal-" + name), .arguments = std::move(arguments)});
+    processes.push_back({.name = name,
+                         .executable = directory / ("zerometal-" + controller),
+                         .arguments = std::move(arguments)});
   }
   return processes;
 }
@@ -125,7 +143,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   const auto start = steady_clock::now();
   log(err, "running on " + options.interface + (options.duration ? "" : ", press Ctrl-C to stop"));
 
-  std::size_t running = ecus::vehicle.size();
+  std::size_t running = options.vehicle.ecus.size();
   bool clean = true;
   while (stop_requested == 0 && running > 0) {
     const Duration elapsed = steady_clock::now() - start;

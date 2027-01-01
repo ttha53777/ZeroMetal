@@ -2,12 +2,11 @@
 
 #include <algorithm>
 
-#include "vehicle.hpp"
 #include "zerometal/duration.hpp"
 
 namespace zerometal::cli {
 
-std::optional<EcuFault> parse_ecu_fault(std::string_view text) {
+std::optional<EcuFault> parse_ecu_fault(std::string_view text, const VehicleConfig& vehicle) {
   const auto colon = text.find(':');
   const auto at = text.find('@');
   if (colon == std::string_view::npos || at == std::string_view::npos || at < colon) {
@@ -15,8 +14,7 @@ std::optional<EcuFault> parse_ecu_fault(std::string_view text) {
   }
   const auto ecu = text.substr(colon + 1, at - colon - 1);
   const auto fault = parse_fault(std::string{text.substr(0, colon)}.append(text.substr(at)));
-  const bool known_ecu =
-      std::ranges::find(ecus::vehicle, ecu, &ecus::VehicleEcu::name) != ecus::vehicle.end();
+  const bool known_ecu = std::ranges::find(vehicle.ecus, ecu, &EcuConfig::name) != vehicle.ecus.end();
   if (!known_ecu || !fault) {
     return std::nullopt;
   }

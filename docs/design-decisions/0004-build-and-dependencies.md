@@ -1,6 +1,7 @@
 # 0004: CMake presets, one toolchain script, no runtime dependencies
 
-Status: accepted
+Status: accepted. The rule against runtime dependencies is replaced by
+[0005](0005-configuration-format.md).
 
 ## Context
 

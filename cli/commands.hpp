@@ -1,7 +1,6 @@
 #pragma once
 
 #include <iosfwd>
-#include <string>
 
 #include "boot_options.hpp"
 
@@ -13,7 +12,8 @@ namespace zerometal::cli {
 [[nodiscard]] int boot(const BootOptions& options, std::ostream& err);
 
 /// Listens to the bus briefly, without sending, and prints what was heard. Returns exit_success only if
-/// the whole vehicle is operational. Available on Linux only.
-[[nodiscard]] int status(const std::string& interface, std::ostream& out);
+/// the whole vehicle is operational. Uses only the interface and the vehicle of the options. Available on
+/// Linux only.
+[[nodiscard]] int status(const BootOptions& options, std::ostream& out);
 
 }  // namespace zerometal::cli

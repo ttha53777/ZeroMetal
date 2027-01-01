@@ -25,6 +25,8 @@ include(StaticAnalysis)
 # Applied before any target is declared so that dependencies are instrumented too.
 zerometal_enable_sanitizers("${ZEROMETAL_SANITIZERS}")
 
+include(FetchJson)
+
 add_subdirectory(src)
 add_subdirectory(ecus)
 add_subdirectory(cli)

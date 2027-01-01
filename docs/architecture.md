@@ -7,7 +7,7 @@ This describes the intended design. The table below shows what exists today.
 The runtime launches each ECU as its own executable and supervises it. A crash or memory error in
 one controller cannot corrupt another, and killing a process is a faithful stand-in for a controller
 losing power. Custom controllers are added by building another executable against the SDK, without
-changing the runtime.
+changing the runtime. The command line cannot start them yet: it knows only the bundled ones.
 
 Controllers share nothing except the network. The runtime never passes health information to the
 safety ECU: the safety ECU learns of a failure the same way it would on a real bus, by not hearing
@@ -23,7 +23,7 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status` |
+| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
@@ -50,19 +50,21 @@ flowchart LR
 
 Controller logic depends on the transport interface, never on SocketCAN headers.
 
-The CLI depends on the bundled ECUs only for the list of ECUs in the vehicle, which is compiled in.
+The CLI depends on the bundled ECUs only for the built-in vehicle and the names of the controllers. It is
+also the only user of the JSON library; the ECUs receive their configuration as arguments.
 
 ## Command line
 
-`zerometal boot` starts the three ECUs, whose executables must be in the same directory as `zerometal`,
-and runs in the foreground until Ctrl-C, `SIGTERM`, `--duration` or the end of every ECU. It reports an
+`zerometal boot` starts the ECUs of the built-in vehicle, or of the one in a
+[configuration file](configuration.md). Their executables must be in the same directory as `zerometal`.
+It runs in the foreground until Ctrl-C, `SIGTERM`, `--duration` or the end of every ECU. It reports an
 ECU that ends but keeps the others running. Its exit status is 0 only if every ECU ran until it was
 asked to stop and then stopped cleanly. An injected crash does not count as a failure, and entering the
 safe state does not affect it.
 
 `zerometal status` needs no connection to `boot`. It listens to the bus for 200 ms without sending, and
 prints the last state and heartbeat heard from each ECU and any safe-state request. Its exit status is
-0 only if all three are operational and heard within the heartbeat timeout, with no safe state
+0 only if every ECU of the vehicle is operational and heard within the heartbeat timeout, with no safe state
 requested.
 
 Two vehicles on one interface cannot be told apart, and the second would hide the loss of an ECU in the
@@ -93,7 +95,8 @@ end of the run. The option can be repeated, and faults of different kinds on one
 
 All but `crash` affect only outgoing frames: the process keeps running and receiving. `ecu_main` wraps the
 SocketCAN transport in a decorator, `FaultyTransport`, so controller code is unaware of the fault. `boot`
-passes these faults to the ECU as `--fault` arguments, whose times count from the start of that process.
+passes these faults to the ECU as `--fault` arguments, whose times count from the start of that process. An
+ECU that is slow to start therefore injects its fault later, and not at all if the run ends first.
 
 Random choices come from a generator with a fixed seed per ECU, so the n-th frame after a fault meets the
 same fate in every run. Repeating a run therefore does not try other patterns of loss. The run as a whole
@@ -103,7 +106,7 @@ still varies, because scheduling does.
 controller would detect. Up to 1024 delayed frames are held per ECU; beyond that the ECU sees a congested
 network. Frames still held when the ECU stops are lost.
 
-What the bundled ECUs notice follows from their 20 ms heartbeat period and 60 ms timeout:
+What the bundled ECUs notice follows from their 20 ms heartbeat period and default 60 ms timeout:
 
 - A single lost or malformed heartbeat is tolerated. Two in a row leave a gap of 60 ms, which may or may not
   reach the timeout depending on jitter; three in a row do.

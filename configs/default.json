@@ -1,0 +1,9 @@
+{
+  "interface": "vcan0",
+  "timeouts": { "startup": "500ms", "heartbeat": "60ms" },
+  "ecus": [
+    { "name": "safety", "id": 1, "controller": "safety" },
+    { "name": "braking", "id": 2, "controller": "braking" },
+    { "name": "propulsion", "id": 3, "controller": "propulsion" }
+  ]
+}
