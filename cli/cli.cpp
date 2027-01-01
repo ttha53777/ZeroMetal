@@ -1,17 +1,14 @@
 #include "cli.hpp"
 
 #include <algorithm>
-#include <charconv>
-#include <cstdint>
+#include <optional>
 #include <ostream>
 #include <string>
-#include <system_error>
 
-#include "zerometal/version.hpp"
-
-#ifdef __linux__
+#include "boot_options.hpp"
 #include "commands.hpp"
-#endif
+#include "zerometal/duration.hpp"
+#include "zerometal/version.hpp"
 
 namespace zerometal::cli {
 namespace {
@@ -26,22 +23,20 @@ constexpr std::string_view usage =
     "Options:\n"
     "  --interface <name>   CAN interface to use (default: vcan0)\n"
     "  --duration <time>    boot only: stop after this long, such as 500ms or 30s\n"
+    "  --fault <fault>      boot only, repeatable: inject a fault at a time after the start:\n"
+    "                         crash:<ecu>@<time>  kill the ECU process\n"
+    "                         mute:<ecu>@<time>   discard every frame the ECU sends\n"
     "  --version            Print the version and exit\n"
     "  --help               Print this message and exit\n";
-
-struct Options {
-  std::string interface = "vcan0";
-  std::optional<Duration> duration;
-};
 
 int usage_error(std::ostream& err, std::string_view problem, std::string_view argument) {
   err << "zerometal: " << problem << argument << '\n' << usage;
   return exit_usage_error;
 }
 
-int run_command(std::string_view command, const Options& options, std::ostream& out, std::ostream& err) {
+int run_command(std::string_view command, const BootOptions& options, std::ostream& out, std::ostream& err) {
 #ifdef __linux__
-  return command == "boot" ? boot(options.interface, options.duration, err) : status(options.interface, out);
+  return command == "boot" ? boot(options, err) : status(options.interface, out);
 #else
   static_cast<void>(options);
   static_cast<void>(out);
@@ -51,22 +46,6 @@ int run_command(std::string_view command, const Options& options, std::ostream& 
 }
 
 }  // namespace
-
-std::optional<Duration> parse_duration(std::string_view text) noexcept {
-  constexpr std::size_t max_digits = 9;  // Keeps the result within the range of Duration.
-  const auto digits = std::min(text.find_first_not_of("0123456789"), text.size());
-  const auto unit = text.substr(digits);
-  if (digits == 0 || digits > max_digits || (unit != "ms" && unit != "s")) {
-    return std::nullopt;
-  }
-  std::int64_t count = 0;
-  const auto number = text.substr(0, digits);
-  std::from_chars(number.data(), number.data() + number.size(), count);
-  if (count == 0) {
-    return std::nullopt;
-  }
-  return unit == "s" ? Duration{std::chrono::seconds{count}} : Duration{std::chrono::milliseconds{count}};
-}
 
 int run(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
   if (args.empty()) {
@@ -86,10 +65,10 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
     return usage_error(err, "unknown command: ", command);
   }
 
-  Options options;
+  BootOptions options{.interface = "vcan0", .duration = std::nullopt, .faults = {}};
   for (auto rest = args.subspan(1); !rest.empty(); rest = rest.subspan(2)) {
     const auto option = rest.front();
-    if (option != "--interface" && (option != "--duration" || command != "boot")) {
+    if (option != "--interface" && (command != "boot" || (option != "--duration" && option != "--fault"))) {
       return usage_error(err, "unknown option: ", option);
     }
     if (rest.size() < 2 || rest[1].empty()) {
@@ -98,9 +77,18 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
     const auto value = rest[1];
     if (option == "--interface") {
       options.interface = value;
+    } else if (option == "--fault") {
+      const auto fault = parse_fault(value);
+      if (!fault) {
+        return usage_error(err, "invalid fault: ", value);
+      }
+      options.faults.push_back(*fault);
     } else if (options.duration = parse_duration(value); !options.duration) {
       return usage_error(err, "invalid duration: ", value);
     }
+  }
+  if (const auto conflict = find_conflict(options)) {
+    return usage_error(err, "invalid faults: ", *conflict);
   }
   return run_command(command, options, out, err);
 }

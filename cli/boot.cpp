@@ -1,16 +1,20 @@
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <filesystem>
+#include <iterator>
 #include <ostream>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "cli.hpp"
 #include "commands.hpp"
 #include "vehicle.hpp"
+#include "zerometal/duration.hpp"
 #include "zerometal/observed_time.hpp"
 #include "zerometal/protocol.hpp"
 #include "zerometal/runtime.hpp"
@@ -53,27 +57,62 @@ bool has_ecus(const std::string& interface) {
   return false;
 }
 
-std::vector<EcuProcessSpec> vehicle_processes(const std::string& interface) {
+std::vector<EcuProcessSpec> vehicle_processes(const BootOptions& options) {
   const auto directory = std::filesystem::read_symlink("/proc/self/exe").parent_path();
   std::vector<EcuProcessSpec> processes;
   for (const auto& ecu : ecus::vehicle) {
     const std::string name{ecu.name};
+    std::vector<std::string> arguments{options.interface};
+    for (const auto& fault : options.faults) {
+      if (fault.kind == FaultKind::mute && fault.ecu == name) {
+        arguments.insert(arguments.end(), {"--mute-after", format_duration(fault.time)});
+      }
+    }
     processes.push_back(
-        {.name = name, .executable = directory / ("zerometal-" + name), .arguments = {interface}});
+        {.name = name, .executable = directory / ("zerometal-" + name), .arguments = std::move(arguments)});
   }
   return processes;
 }
 
+/// Kills ECUs at the times given by the crash faults.
+class CrashInjector {
+ public:
+  explicit CrashInjector(const std::vector<Fault>& faults) {
+    std::ranges::copy_if(faults, std::back_inserter(pending_),
+                         [](const Fault& fault) { return fault.kind == FaultKind::crash; });
+  }
+
+  void inject_due(Duration elapsed, Runtime& runtime, std::ostream& err) {
+    const auto [first, last] =
+        std::ranges::stable_partition(pending_, [&](const Fault& fault) { return fault.time > elapsed; });
+    for (auto fault = first; fault != last; ++fault) {
+      log(err, "injecting a crash of " + fault->ecu);
+      runtime.signal(fault->ecu, SIGKILL);
+      injected_.push_back(fault->ecu);
+    }
+    pending_.erase(first, last);
+  }
+
+  [[nodiscard]] bool caused(const EcuExit& exit) const {
+    return exit.status == ExitStatus{.signaled = true, .value = SIGKILL} &&
+           std::ranges::find(injected_, exit.name) != injected_.end();
+  }
+
+ private:
+  std::vector<Fault> pending_;
+  std::vector<std::string> injected_;
+};
+
 }  // namespace
 
-int boot(const std::string& interface, std::optional<Duration> duration, std::ostream& err) {
+int boot(const BootOptions& options, std::ostream& err) {
   using std::chrono::steady_clock;
   constexpr std::chrono::milliseconds poll_interval{10};
   constexpr std::chrono::seconds grace_period{1};
 
   // The heartbeats of a second vehicle would hide the loss of an ECU.
-  if (has_ecus(interface)) {
-    log(err, "ECUs are already running on " + interface);
+  if (has_ecus(options.interface)) {
+    log(err, "ECUs are already running on " + options.interface);
     return exit_failure;
   }
 
@@ -81,17 +120,23 @@ int boot(const std::string& interface, std::optional<Duration> duration, std::os
     throw std::system_error{errno, std::system_category(), "cannot install signal handlers"};
   }
 
-  Runtime runtime{vehicle_processes(interface)};
+  CrashInjector crashes{options.faults};
+  Runtime runtime{vehicle_processes(options)};
   const auto start = steady_clock::now();
-  log(err, "running on " + interface + (duration ? "" : ", press Ctrl-C to stop"));
+  log(err, "running on " + options.interface + (options.duration ? "" : ", press Ctrl-C to stop"));
 
   std::size_t running = ecus::vehicle.size();
   bool clean = true;
-  while (stop_requested == 0 && running > 0 && (!duration || steady_clock::now() - start < *duration)) {
+  while (stop_requested == 0 && running > 0) {
+    const Duration elapsed = steady_clock::now() - start;
     for (const auto& exit : runtime.poll()) {
       log(err, describe(exit));
       --running;
-      clean = false;
+      clean = clean && crashes.caused(exit);
+    }
+    crashes.inject_due(elapsed, runtime, err);
+    if (options.duration && elapsed >= *options.duration) {
+      break;
     }
     std::this_thread::sleep_for(poll_interval);
   }
@@ -99,7 +144,7 @@ int boot(const std::string& interface, std::optional<Duration> duration, std::os
   for (const auto& exit : runtime.shutdown(grace_period)) {
     if (exit.status != ExitStatus{.signaled = false, .value = 0}) {
       log(err, describe(exit));
-      clean = false;
+      clean = clean && crashes.caused(exit);
     }
   }
   return clean ? exit_success : exit_failure;

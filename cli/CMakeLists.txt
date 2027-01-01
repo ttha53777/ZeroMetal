@@ -1,5 +1,5 @@
 # Command handling lives in a library so it can be tested without spawning a process.
-add_library(zerometal_cli_lib cli.cpp vehicle_status.cpp)
+add_library(zerometal_cli_lib boot_options.cpp cli.cpp vehicle_status.cpp)
 target_include_directories(zerometal_cli_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(
   zerometal_cli_lib

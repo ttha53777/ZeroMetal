@@ -3,8 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <chrono>
-#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -61,7 +59,10 @@ TEST(Cli, RejectsInvalidCommandLines) {
       {{"boot", "--interface"}, "missing value for --interface"},
       {{"boot", "--interface", ""}, "missing value for --interface"},
       {{"boot", "--duration", "soon"}, "invalid duration: soon"},
-      {{"boot", "--fault", "crash:braking@1s"}, "unknown option: --fault"},
+      {{"boot", "--fault", "crash:steering@1s"}, "invalid fault: crash:steering@1s"},
+      {{"boot", "--fault", "mute:braking@1s", "--duration", "1s"},
+       "invalid faults: the fault at 1s is not before the end of the run"},
+      {{"status", "--fault", "crash:braking@1s"}, "unknown option: --fault"},
       {{"status", "--duration", "1s"}, "unknown option: --duration"},
   };
   for (const auto& [args, message] : cases) {
@@ -70,22 +71,6 @@ TEST(Cli, RejectsInvalidCommandLines) {
     EXPECT_EQ(result.status, zerometal::cli::exit_usage_error) << message;
     EXPECT_TRUE(result.out.empty()) << message;
     EXPECT_TRUE(result.err.starts_with("zerometal: " + message + "\n")) << result.err;
-  }
-}
-
-TEST(ParseDuration, AcceptsMillisecondsAndSeconds) {
-  using namespace std::chrono_literals;
-  using zerometal::cli::parse_duration;
-
-  EXPECT_EQ(parse_duration("1ms"), 1ms);
-  EXPECT_EQ(parse_duration("30s"), 30s);
-  EXPECT_EQ(parse_duration("999999999s"), 999999999s);
-}
-
-TEST(ParseDuration, RejectsEverythingElse) {
-  for (const std::string_view text : {"", "s", "10", "0s", "-1s", "+1s", "1.5s", "1 s", "1m", "1sec",
-                                      "1000000000s", "99999999999999999999s"}) {
-    EXPECT_EQ(zerometal::cli::parse_duration(text), std::nullopt) << text;
   }
 }
 

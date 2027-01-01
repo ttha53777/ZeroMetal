@@ -53,4 +53,22 @@ TEST_F(EcuProcessTest, FailsOnMissingInterface) {
   EXPECT_EQ(zerometal::testing::describe(exits), (std::map<std::string, std::string>{{"braking", "exit 1"}}));
 }
 
+TEST_F(EcuProcessTest, RejectsInvalidArguments) {
+  Runtime runtime{
+      {{.name = "option", .executable = ZEROMETAL_BRAKING_ECU, .arguments = {interface(), "--x", "1s"}},
+       {.name = "time",
+        .executable = ZEROMETAL_BRAKING_ECU,
+        .arguments = {interface(), "--mute-after", "soon"}}}};
+  std::vector<EcuExit> exits;
+  ASSERT_TRUE(observe_until([&] {
+    for (const auto& exit : runtime.poll()) {
+      exits.push_back(exit);
+    }
+    return exits.size() == 2;
+  }));
+
+  EXPECT_EQ(zerometal::testing::describe(exits),
+            (std::map<std::string, std::string>{{"option", "exit 2"}, {"time", "exit 2"}}));
+}
+
 }  // namespace

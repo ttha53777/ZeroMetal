@@ -12,6 +12,7 @@
 #include "safety_controller.hpp"
 #include "vehicle.hpp"
 #include "zerometal/ecu.hpp"
+#include "zerometal/faulty_transport.hpp"
 #include "zerometal/in_memory_transport.hpp"
 #include "zerometal/simulated_clock.hpp"
 
@@ -23,7 +24,7 @@ using namespace zerometal;
 class Node {
  public:
   Node(InMemoryBus& bus, EcuId id, std::unique_ptr<Controller> controller)
-      : transport_{bus, 64}, controller_{std::move(controller)}, ecu_{id, *controller_, transport_, 2} {}
+      : bus_transport_{bus, 64}, controller_{std::move(controller)}, ecu_{id, *controller_, transport_, 2} {}
 
   void run_cycle(TimePoint now) {
     if (running_) {
@@ -31,10 +32,12 @@ class Node {
     }
   }
   void stop() { running_ = false; }
+  void mute() { transport_.mute(); }
   [[nodiscard]] EcuState state() const { return ecu_.state(); }
 
  private:
-  InMemoryTransport transport_;
+  InMemoryTransport bus_transport_;
+  FaultyTransport transport_{bus_transport_};
   std::unique_ptr<Controller> controller_;
   Ecu ecu_;
   bool running_ = true;
@@ -151,6 +154,21 @@ TEST(SimulatedVehicle, LosingSafetyEcuPutsTheOthersInSafeState) {
   vehicle.run_for(200ms);
 
   EXPECT_EQ(vehicle.first_request(), std::nullopt);
+  EXPECT_EQ(vehicle.braking().state(), EcuState::safe_state);
+  EXPECT_EQ(vehicle.propulsion().state(), EcuState::safe_state);
+}
+
+TEST(SimulatedVehicle, MutingBrakingLeadsToSafeStateEverywhere) {
+  Vehicle vehicle;
+  vehicle.run_for(1s);
+  vehicle.braking().mute();
+  vehicle.run_for(200ms);
+
+  const auto request = vehicle.first_request();
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->second,
+            (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+  // A muted ECU still hears the request.
   EXPECT_EQ(vehicle.braking().state(), EcuState::safe_state);
   EXPECT_EQ(vehicle.propulsion().state(), EcuState::safe_state);
 }

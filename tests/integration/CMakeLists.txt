@@ -7,7 +7,7 @@ add_test(NAME cli.unknown_command_fails COMMAND zerometal unknown)
 set_tests_properties(cli.unknown_command_fails PROPERTIES WILL_FAIL TRUE LABELS integration)
 
 add_executable(zerometal_simulation_tests simulated_vehicle_test.cpp)
-target_link_libraries(zerometal_simulation_tests PRIVATE zerometal_ecus zerometal_warnings GTest::gtest_main)
+target_link_libraries(zerometal_simulation_tests PRIVATE zerometal_ecus zerometal::fault zerometal_warnings GTest::gtest_main)
 zerometal_enable_static_analysis(zerometal_simulation_tests)
 gtest_discover_tests(zerometal_simulation_tests PROPERTIES LABELS integration)
 

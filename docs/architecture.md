@@ -23,13 +23,13 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `boot`, `status` |
+| CLI           | `cli`                | Command-line front end                              | `boot` with crash and mute faults, `status` |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
-| Fault         | `src/fault`          | Scripted failures                                   | Planned |
+| Fault         | `src/fault`          | Transport decorator that injects communication faults | Mute only |
 | Observability | `src/observability`  | Structured events, traces, timing, recording        | Planned |
 
 Directories are created when their first code lands.
@@ -38,14 +38,14 @@ Directories are created when their first code lands.
 
 ```mermaid
 flowchart LR
-    CLI --> Runtime --> Fault
+    CLI --> Runtime
     CLI --> ECUs
     Runtime --> Observability
     ECU[ECU SDK] --> Transport --> Core
     ECU --> Observability --> Core
     ECUs[Bundled ECUs] --> ECU
+    ECU --> Fault --> Transport
     ECUs --> Safety --> Core
-    Fault --> Transport
 ```
 
 Controller logic depends on the transport interface, never on SocketCAN headers.
@@ -57,7 +57,8 @@ The CLI depends on the bundled ECUs only for the list of ECUs in the vehicle, wh
 `zerometal boot` starts the three ECUs, whose executables must be in the same directory as `zerometal`,
 and runs in the foreground until Ctrl-C, `SIGTERM`, `--duration` or the end of every ECU. It reports an
 ECU that ends but keeps the others running. Its exit status is 0 only if every ECU ran until it was
-asked to stop and then stopped cleanly; entering the safe state does not affect it.
+asked to stop and then stopped cleanly. An injected crash does not count as a failure, and entering the
+safe state does not affect it.
 
 `zerometal status` needs no connection to `boot`. It listens to the bus for 200 ms without sending, and
 prints the last state and heartbeat heard from each ECU and any safe-state request. Its exit status is
@@ -77,8 +78,18 @@ does not receive its own frames. `dropped_count` is exact in both implementation
 the kernel's per-socket drop counter. An interface that goes down is reported as an exception from
 the next send or receive.
 
-Communication faults are injected by a decorator that wraps another transport and drops,
-delays or corrupts frames, so controller code is unaware of them.
+## Fault injection
+
+`zerometal boot --fault <kind>:<ecu>@<time>` injects a fault at a time after the start, and can be
+repeated:
+
+- `crash` kills the process with `SIGKILL`, at most about 10 ms late on an idle machine.
+- `mute` discards every frame the ECU sends from then on, while the process keeps running and receiving.
+
+`ecu_main` wraps the SocketCAN transport in a decorator, `FaultyTransport`, so controller code is unaware
+of the fault. `boot` passes the time of a mute to the ECU as `--mute-after`, which counts from the start
+of that process. Delayed, dropped and corrupted frames are planned as further faults of the same
+decorator.
 
 ## ECU SDK
 

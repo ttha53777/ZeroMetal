@@ -102,6 +102,34 @@ TEST_F(CliProcessTest, LostEcuIsVisibleInStatusAndExitStatus) {
   EXPECT_EQ(wait_for_exit(shell), failure);
 }
 
+TEST_F(CliProcessTest, InjectedCrashLeadsToSafeState) {
+  ChildProcess boot{
+      ZEROMETAL_CLI,
+      {"boot", "--interface", interface(), "--duration", "1s", "--fault", "crash:braking@500ms"}};
+  ASSERT_TRUE(observe_all_operational());
+  ASSERT_EQ(request(), std::nullopt);
+
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(CliProcessTest, InjectedMuteLeadsToSafeState) {
+  ChildProcess boot{
+      ZEROMETAL_CLI,
+      {"boot", "--interface", interface(), "--duration", "1s", "--fault", "mute:braking@500ms"}};
+  ASSERT_TRUE(observe_all_operational());
+  ASSERT_EQ(request(), std::nullopt);
+
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+
+  // Success means that every process ran to the end. Braking entered its safe state too, but the bus
+  // never heard of it.
+  EXPECT_EQ(wait_for_exit(boot), success);
+  EXPECT_TRUE(in_state(EcuId::braking, EcuState::operational));
+}
+
 TEST_F(CliProcessTest, MissingInterfaceIsAnError) {
   ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", "zm-missing"}};
   EXPECT_EQ(wait_for_exit(boot), failure);

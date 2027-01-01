@@ -3,12 +3,15 @@
 #include <csignal>
 #include <exception>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <thread>
 
+#include "zerometal/duration.hpp"
 #include "zerometal/ecu.hpp"
+#include "zerometal/faulty_transport.hpp"
 #include "zerometal/periodic_schedule.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
@@ -30,8 +33,26 @@ void log(const std::string& name, std::string_view message) {
   std::cerr << line;
 }
 
-void run(const std::string& interface, const EcuOptions& options, const ControllerFactory& make_controller) {
-  SocketCanTransport transport{interface};
+struct Arguments {
+  std::string interface;
+  std::optional<Duration> mute_after;
+};
+
+std::optional<Arguments> parse(std::span<char* const> arguments) {
+  if (arguments.size() == 2) {
+    return Arguments{.interface = arguments.back(), .mute_after = std::nullopt};
+  }
+  if (arguments.size() == 4 && std::string_view{arguments[2]} == "--mute-after") {
+    if (const auto time = parse_duration(arguments.back())) {
+      return Arguments{.interface = arguments[1], .mute_after = time};
+    }
+  }
+  return std::nullopt;
+}
+
+void run(const Arguments& arguments, const EcuOptions& options, const ControllerFactory& make_controller) {
+  SocketCanTransport bus{arguments.interface};
+  FaultyTransport transport{bus};
   const auto start = monotonic_now();
   const auto controller = make_controller(start);
   Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};
@@ -39,7 +60,12 @@ void run(const std::string& interface, const EcuOptions& options, const Controll
 
   auto reported_state = ecu.state();
   while (stop_requested == 0) {
-    ecu.run_cycle(monotonic_now());
+    const auto now = monotonic_now();
+    if (arguments.mute_after && !transport.muted() && now - start >= *arguments.mute_after) {
+      transport.mute();
+      log(options.name, "muted by an injected fault");
+    }
+    ecu.run_cycle(now);
     if (ecu.state() != reported_state) {
       reported_state = ecu.state();
       log(options.name, to_string(reported_state));
@@ -53,9 +79,9 @@ void run(const std::string& interface, const EcuOptions& options, const Controll
 }  // namespace
 
 int ecu_main(int argc, char** argv, const EcuOptions& options, const ControllerFactory& make_controller) {
-  const std::span arguments{argv, static_cast<std::size_t>(argc)};
-  if (arguments.size() != 2) {
-    std::cerr << "Usage: zerometal-" << options.name << " <can-interface>\n";
+  const auto arguments = parse(std::span{argv, static_cast<std::size_t>(argc)});
+  if (!arguments) {
+    std::cerr << "Usage: zerometal-" << options.name << " <can-interface> [--mute-after <time>]\n";
     return 2;
   }
   if (std::signal(SIGTERM, request_stop) == SIG_ERR || std::signal(SIGINT, request_stop) == SIG_ERR) {
@@ -63,7 +89,7 @@ int ecu_main(int argc, char** argv, const EcuOptions& options, const ControllerF
     return 1;
   }
   try {
-    run(arguments.back(), options, make_controller);
+    run(*arguments, options, make_controller);
     return 0;
   } catch (const std::exception& error) {
     log(options.name, error.what());

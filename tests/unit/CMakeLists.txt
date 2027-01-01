@@ -1,8 +1,11 @@
 add_executable(
   zerometal_unit_tests
+  boot_options_test.cpp
   can_frame_test.cpp
   cli_test.cpp
+  duration_test.cpp
   ecu_test.cpp
+  faulty_transport_test.cpp
   file_descriptor_test.cpp
   in_memory_transport_test.cpp
   periodic_schedule_test.cpp
@@ -14,6 +17,7 @@ add_executable(
 target_link_libraries(
   zerometal_unit_tests
   PRIVATE zerometal::ecu
+          zerometal::fault
           zerometal::safety
           zerometal::transport
           zerometal_cli_lib

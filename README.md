@@ -7,9 +7,9 @@ physical hardware. It is initially aimed at automotive electronic control units 
 
 **Status: early development.** Three virtual ECUs (braking, propulsion, safety) run as separate
 processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
-safe state. `zerometal boot` runs them and `zerometal status` shows their state. There is no fault
-injection command yet, and the braking and propulsion ECUs do not model an actuator. The
-[roadmap](docs/roadmap.md) describes what comes next.
+safe state. `zerometal boot` runs them and `zerometal status` shows their state. `boot`
+can also inject two faults, a crashed or a muted ECU. The braking and propulsion ECUs do not model an
+actuator. The [roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem
 
@@ -63,6 +63,7 @@ With a virtual CAN interface (Linux only):
 sudo scripts/setup-vcan.sh                                            # creates vcan0
 ./build/Linux/debug/bin/zerometal boot                                # runs until Ctrl-C
 ./build/Linux/debug/bin/zerometal status                              # in another shell
+./build/Linux/debug/bin/zerometal boot --duration 2s --fault crash:braking@1s
 ```
 
 The first configure downloads GoogleTest. Other presets are `release`, `asan-ubsan`, `tsan` and
