@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <random>
 #include <vector>
@@ -24,7 +25,9 @@ class FaultyTransport final : public Transport {
   /// Most delayed frames held at once. Beyond it, send() reports congestion.
   static constexpr std::size_t max_delayed_frames = 1024;
 
-  FaultyTransport(Transport& transport, std::uint32_t seed);
+  /// Frames with the identifier `never_frozen_id`, meant for heartbeats, are not affected by a freeze.
+  FaultyTransport(Transport& transport, std::uint32_t seed,
+                  std::optional<std::uint32_t> never_frozen_id = std::nullopt);
 
   /// Applies a fault from now on, replacing an earlier one of the same kind; `fault.time` is ignored.
   /// Throws std::invalid_argument for a crash or an overrun, which are not faults of the
@@ -48,13 +51,19 @@ class FaultyTransport final : public Transport {
     CanFrame frame;
   };
 
+  /// The first frame with the same identifier since the freeze, which is this one if there is none.
+  const CanFrame& frozen(const CanFrame& frame);
+
   /// True for `percent` of the calls, chosen at random.
   bool is_chosen(std::uint32_t percent);
 
   Transport* transport_;
   std::mt19937 random_;
   TimePoint now_;
+  std::optional<std::uint32_t> never_frozen_id_;
   bool muted_ = false;
+  bool frozen_ = false;
+  std::map<std::uint32_t, CanFrame> frozen_frames_;  // By identifier, so at most 2048.
   std::uint32_t drop_percent_ = 0;
   std::uint32_t malform_percent_ = 0;
   Duration delay_{};

@@ -12,6 +12,7 @@ namespace zerometal {
 enum class FaultKind : std::uint8_t {
   crash,    ///< The ECU process is killed.
   mute,     ///< Every outgoing frame is discarded.
+  freeze,   ///< Outgoing frames repeat earlier data, except for heartbeats.
   drop,     ///< A share of the outgoing frames is discarded.
   malform,  ///< A share of the outgoing frames loses its last data byte.
   delay,    ///< Every outgoing frame is held back for a fixed time.
@@ -28,8 +29,9 @@ struct Fault {
   friend bool operator==(const Fault&, const Fault&) = default;
 };
 
-/// Parses `crash@<time>`, `mute@<time>`, `drop@<time>=<percent>%`, `malform@<time>=<percent>%`,
-/// `delay@<time>=<duration>` or `overrun@<time>=<duration>`, such as `drop@2s=30%`.
+/// Parses `crash@<time>`, `mute@<time>`, `freeze@<time>`, `drop@<time>=<percent>%`,
+/// `malform@<time>=<percent>%`, `delay@<time>=<duration>` or `overrun@<time>=<duration>`, such as
+/// `drop@2s=30%`.
 [[nodiscard]] std::optional<Fault> parse_fault(std::string_view text);
 
 /// Inverse of parse_fault for the values it returns.

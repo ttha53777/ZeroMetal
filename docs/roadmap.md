@@ -1,7 +1,7 @@
 # Roadmap
 
 Milestone 1 is implemented. Of milestone 2, the frame faults, configuration files, custom
-controllers and deadline violations are implemented.
+controllers, deadline violations and stale values are implemented.
 Milestone 3 is not started.
 
 ## Milestone 1: detect a lost controller
@@ -29,7 +29,10 @@ Deferred: YAML configuration (it needs a parser dependency), control of an alrea
 | `0x102` | Heartbeat            | braking    |
 | `0x103` | Heartbeat            | propulsion |
 
-Lower identifiers win arbitration on a physical bus. Both payloads are two bytes. A heartbeat carries
+Milestone 2 adds heartbeats of other ECUs, `0x100` + id, and sensor values, `0x200` + sensor number. A sensor
+value has five bytes: a signed 32-bit number, highest byte first, and a counter.
+
+Lower identifiers win arbitration on a physical bus. The payloads of heartbeats and requests are two bytes. A heartbeat carries
 the sender's state (0 starting, 1 operational, 2 safe state) and a sequence counter. A request carries
 the kind of fault (0 startup timeout, 1 heartbeat timeout) and the number of the ECU at fault, and is
 repeated every control cycle.
@@ -90,9 +93,9 @@ Results and method are in [measurements.md](measurements.md). Each reported with
 Done: delayed, dropped and malformed frames (see
 [architecture](architecture.md#fault-injection)); vehicle configuration files (see
 [configuration](configuration.md)); custom controllers by path, except for the safety ECU; deadline
-violations, as the fault `overrun`.
+violations, as the fault `overrun`; stale values (see [architecture](architecture.md#stale-values)).
 
-To do: stale sensor values,
+To do:
 `inspect` and control of a running system.
 
 ## Milestone 3: observability and replay

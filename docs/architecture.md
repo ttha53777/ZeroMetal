@@ -91,6 +91,7 @@ end of the run. The option can be repeated, and faults of different kinds on one
 |-----------------------------------|---------------------------------------------------------------|
 | `crash:<ecu>@<time>`              | Kills the process with `SIGKILL`, up to about 10 ms late on an idle machine |
 | `mute:<ecu>@<time>`               | Discards every frame it sends                                 |
+| `freeze:<ecu>@<time>`             | Repeats old data in every frame except heartbeats             |
 | `drop:<ecu>@<time>=<percent>%`    | Discards that share of the frames it sends, chosen at random  |
 | `malform:<ecu>@<time>=<percent>%` | Removes the last data byte from that share of the frames      |
 | `delay:<ecu>@<time>=<duration>`   | Sends every frame that much later, in the same order          |
@@ -108,6 +109,10 @@ still varies, because scheduling does.
 `malform` models a faulty sender. It does not model corruption on the wire, which the checksum of a real CAN
 controller would detect. Up to 1024 delayed frames are held per ECU; beyond that the ECU sees a congested
 network. Frames still held when the ECU stops are lost.
+
+`freeze` models an ECU that is alive but whose values are stuck, counter included: for each CAN identifier, the
+data of the first frame after the fault is sent again and again. The built-in vehicle exchanges no values, so it
+has no effect there.
 
 `overrun` adds the time at the end of each cycle, after the heartbeat, without using the processor, so the other
 ECUs are not slowed down. With the 10 ms control period a cycle then takes about as long as the overrun, or
@@ -129,6 +134,27 @@ What the bundled ECUs notice follows from their 20 ms heartbeat period and defau
   counts its missed deadlines and prints them on exit, but does not tell the others.
 - A slow ECU is itself slow to notice the loss of a peer, because each of its cycles counts for at most 15 ms
   towards the timeout (see below): four cycles, however long they are.
+
+## Stale values
+
+An ECU that depends on a value from another one, such as the vehicle speed, must notice when it is out of date.
+Heartbeats do not show this: an ECU can be alive and still repeat an old measurement. A `SensorValue` therefore
+carries a counter that increases with every value sent. The receiver passes it to a `ValueMonitor`, which calls
+the value stale once the counter has not changed for a timeout. The receiver decides what to do then.
+
+| Cause                                  | Noticed                                                    |
+|----------------------------------------|------------------------------------------------------------|
+| The value is no longer sent, or lost   | Yes, after the timeout                                     |
+| The sender repeats an old value        | Yes, after the timeout                                     |
+| Every value is late by the same time   | Only when the delay begins, and only if the gap it opens reaches the timeout |
+| The counter advances but the value is wrong or does not change | No                                 |
+
+Noticing a constant delay would need the time of sending in the message, and so a clock shared by all ECUs.
+ZeroMetal's processes have one, but separate ECUs do not without synchronizing their clocks.
+
+The cruise control in [examples/custom-controller](../examples/custom-controller/README.md) uses this. When the
+speed is stale it disengages and reports its own safe state, while the rest of the vehicle keeps running: the
+safety ECU acts on missing heartbeats, not on the states in them.
 
 ## ECU SDK
 

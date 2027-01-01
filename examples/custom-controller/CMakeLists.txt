@@ -7,5 +7,8 @@ if(NOT TARGET zerometal::ecu)
   add_subdirectory(../.. zerometal)
 endif()
 
+add_executable(cruise-control cruise_control.cpp)
+target_link_libraries(cruise-control PRIVATE zerometal::ecu zerometal::safety)
+
 add_executable(speed-sensor speed_sensor.cpp)
 target_link_libraries(speed-sensor PRIVATE zerometal::ecu zerometal::safety)

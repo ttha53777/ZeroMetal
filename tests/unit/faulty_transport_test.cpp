@@ -44,7 +44,10 @@ class FaultyTransportTest : public ::testing::Test {
 
   InMemoryTransport& peer() { return peer_; }
   FaultyTransport& transport() { return transport_; }
-  FaultyTransport make_transport(std::uint32_t seed) { return FaultyTransport{inner_, seed}; }
+  FaultyTransport make_transport(std::uint32_t seed,
+                                 std::optional<std::uint32_t> never_frozen_id = std::nullopt) {
+    return FaultyTransport{inner_, seed, never_frozen_id};
+  }
 
  private:
   InMemoryBus bus_;
@@ -148,6 +151,26 @@ TEST_F(FaultyTransportTest, ReportsCongestionWhenTooManyFramesAreDelayed) {
 
   EXPECT_TRUE(transport().advance(TimePoint{1s}));
   EXPECT_TRUE(transport().send(frame_with_id(2)));
+}
+
+TEST_F(FaultyTransportTest, FrozenFramesRepeatTheirFirstData) {
+  const auto frame = [](std::uint32_t id, int data) {
+    return CanFrame::create(id, std::array{static_cast<std::byte>(data)}).value();
+  };
+  constexpr std::uint32_t heartbeat_id = 3;
+  auto transport = make_transport(1, heartbeat_id);
+  ASSERT_TRUE(transport.send(frame(1, 0)));
+  EXPECT_EQ(peer().receive(), frame(1, 0));
+
+  transport.inject({.kind = FaultKind::freeze, .time = {}});
+  for (const int data : {5, 6, 7}) {
+    ASSERT_TRUE(transport.send(frame(1, data)));
+    EXPECT_EQ(peer().receive(), frame(1, 5));
+    ASSERT_TRUE(transport.send(frame(2, data + 10)));
+    EXPECT_EQ(peer().receive(), frame(2, 15));
+    ASSERT_TRUE(transport.send(frame(heartbeat_id, data)));
+    EXPECT_EQ(peer().receive(), frame(heartbeat_id, data));
+  }
 }
 
 TEST_F(FaultyTransportTest, RejectsFaultsOfTheProcess) {

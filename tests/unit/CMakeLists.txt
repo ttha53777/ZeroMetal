@@ -15,6 +15,7 @@ add_executable(
   safety_state_machine_test.cpp
   simulated_clock_test.cpp
   summary_test.cpp
+  value_monitor_test.cpp
   vehicle_status_test.cpp
   version_test.cpp)
 target_link_libraries(

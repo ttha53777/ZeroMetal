@@ -31,6 +31,7 @@ constexpr std::string_view usage =
     "  --fault <fault>      boot only, repeatable: inject a fault at a time after the start:\n"
     "                         crash:<ecu>@<time>              kill the ECU process\n"
     "                         mute:<ecu>@<time>               discard every frame it sends\n"
+    "                         freeze:<ecu>@<time>             repeat old data in all but its heartbeats\n"
     "                         drop:<ecu>@<time>=<percent>%     discard some of the frames\n"
     "                         malform:<ecu>@<time>=<percent>%  cut the last byte off some frames\n"
     "                         delay:<ecu>@<time>=<time>        send every frame this much later\n"

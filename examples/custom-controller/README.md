@@ -1,10 +1,12 @@
-# Custom controller
+# Custom controllers
 
-An ECU that is not part of ZeroMetal: a speed sensor that runs next to the bundled safety and braking ECUs.
-[speed_sensor.cpp](speed_sensor.cpp) is the whole program, and [vehicle.json](vehicle.json) adds it to a
-vehicle.
+Two ECUs that are not part of ZeroMetal, next to the bundled safety and braking ECUs in
+[vehicle.json](vehicle.json):
 
-On Linux with a `vcan0` interface, from this directory:
+- [speed_sensor.cpp](speed_sensor.cpp) publishes a simulated vehicle speed.
+- [cruise_control.cpp](cruise_control.cpp) uses the speed, and disengages when it is stale.
+
+Each is a complete program. On Linux with a `vcan0` interface, from this directory:
 
 ```bash
 cmake -S . -B build -G Ninja
@@ -12,11 +14,21 @@ cmake --build build
 build/zerometal/bin/zerometal boot vehicle.json
 ```
 
-In another shell, `candump vcan0,200:7FF` shows the speed. Stop the program to see the vehicle react:
+In another shell, `candump vcan0,201:7FF` shows the speed.
+
+## Things to try
+
+Let the sensor repeat an old speed. The cruise control disengages, and the other ECUs keep running:
 
 ```bash
-pkill -KILL speed-sensor
+build/zerometal/bin/zerometal boot vehicle.json --duration 5s --fault freeze:speed-sensor@2s
 ```
 
-The safety ECU misses its heartbeats and requests a safe state. See
-[docs/configuration.md](../../docs/configuration.md#custom-programs) for what a custom program must do.
+Lose the sensor altogether. The safety ECU misses its heartbeats and requests a safe state of every ECU:
+
+```bash
+build/zerometal/bin/zerometal boot vehicle.json --duration 5s --fault crash:speed-sensor@2s
+```
+
+See [docs/configuration.md](../../docs/configuration.md#custom-programs) for what a custom program must do, and
+[docs/architecture.md](../../docs/architecture.md#stale-values) for how stale values are detected.

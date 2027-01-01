@@ -16,6 +16,7 @@ struct KindName {
 
 constexpr std::array kind_names{KindName{.kind = FaultKind::crash, .name = "crash"},
                                 KindName{.kind = FaultKind::mute, .name = "mute"},
+                                KindName{.kind = FaultKind::freeze, .name = "freeze"},
                                 KindName{.kind = FaultKind::drop, .name = "drop"},
                                 KindName{.kind = FaultKind::malform, .name = "malform"},
                                 KindName{.kind = FaultKind::delay, .name = "delay"},
@@ -53,7 +54,7 @@ std::optional<Fault> parse_fault(std::string_view text) {
     if (name != text.substr(0, at) || !time) {
       continue;
     }
-    if (kind == FaultKind::crash || kind == FaultKind::mute) {
+    if (kind == FaultKind::crash || kind == FaultKind::mute || kind == FaultKind::freeze) {
       return has_value ? std::nullopt : std::optional{Fault{.kind = kind, .time = *time}};
     }
     if (kind == FaultKind::delay || kind == FaultKind::overrun) {

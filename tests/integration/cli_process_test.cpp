@@ -185,6 +185,8 @@ class CustomProgramTest : public ConfiguredVehicleTest {
                           << R"(], "ecus": [
       {"name": "monitor", "id": 20, "controller": "safety"},
       {"name": "front", "id": 21, "controller": "braking"},
+      {"name": "cruise", "id": 23, "program": ")"
+                          << ZEROMETAL_CRUISE_CONTROL << R"("},
       {"name": "sensor", "id": 22, "program": ")"
                           << program << "\"}]}";
   }
@@ -197,7 +199,7 @@ TEST_F(CustomProgramTest, TakesPartInTheVehicle) {
   ASSERT_TRUE(observe_all_in(EcuState::operational));
   EXPECT_TRUE(observe_until([&] {
     const auto frame = bus.receive();
-    return frame && frame->id() == 0x200;
+    return frame && decode_sensor_value(*frame);
   }));
 
   EXPECT_TRUE(observe_until([&] { return in_state(EcuId{21}, EcuState::safe_state); }));
@@ -213,6 +215,23 @@ TEST_F(CustomProgramTest, WatchesTheSafetyEcu) {
 
   EXPECT_TRUE(observe_until([&] { return in_state(EcuId{22}, EcuState::safe_state); }));
   EXPECT_EQ(request(), std::nullopt);
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(CustomProgramTest, FrozenValueAffectsOnlyTheEcuThatUsesIt) {
+  write_config_with(ZEROMETAL_SPEED_SENSOR, R"("freeze:sensor@1s")");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{23}, EcuState::operational); }));
+
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{23}, EcuState::safe_state); }));
+  // Long enough for the others to react, if they were going to.
+  observe_until([] { return false; }, 200ms);
+  EXPECT_EQ(request(), std::nullopt);
+  for (const auto id : {EcuId{20}, EcuId{21}, EcuId{22}}) {
+    EXPECT_TRUE(in_state(id, EcuState::operational));
+  }
   boot.signal(SIGINT);
   EXPECT_EQ(wait_for_exit(boot), success);
 }

@@ -2,6 +2,7 @@
   "ecus": [
     { "name": "safety", "id": 1, "controller": "safety" },
     { "name": "braking", "id": 2, "controller": "braking" },
-    { "name": "speed-sensor", "id": 4, "program": "build/speed-sensor" }
+    { "name": "speed-sensor", "id": 4, "program": "build/speed-sensor" },
+    { "name": "cruise-control", "id": 5, "program": "build/cruise-control" }
   ]
 }

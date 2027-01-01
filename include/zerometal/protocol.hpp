@@ -31,11 +31,23 @@ struct SafeStateRequest {
   friend bool operator==(const SafeStateRequest&, const SafeStateRequest&) = default;
 };
 
+/// A periodically sent measurement. Identifier 0x200 + sensor. What a sensor number and the unit of its value
+/// mean is up to the ECUs that use it. See ValueMonitor for the use of the counter.
+struct SensorValue {
+  std::uint8_t sensor;
+  std::int32_t value;
+  std::uint8_t counter;  ///< Increases by one per value sent and wraps.
+
+  friend bool operator==(const SensorValue&, const SensorValue&) = default;
+};
+
 [[nodiscard]] CanFrame encode(const Heartbeat& heartbeat);
 [[nodiscard]] CanFrame encode(const SafeStateRequest& request);
+[[nodiscard]] CanFrame encode(const SensorValue& value);
 
 /// Each returns nullopt if the frame is a different message or its payload is malformed.
 [[nodiscard]] std::optional<Heartbeat> decode_heartbeat(const CanFrame& frame) noexcept;
 [[nodiscard]] std::optional<SafeStateRequest> decode_safe_state_request(const CanFrame& frame) noexcept;
+[[nodiscard]] std::optional<SensorValue> decode_sensor_value(const CanFrame& frame) noexcept;
 
 }  // namespace zerometal

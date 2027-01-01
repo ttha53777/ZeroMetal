@@ -18,6 +18,7 @@
 #include "zerometal/fault.hpp"
 #include "zerometal/faulty_transport.hpp"
 #include "zerometal/periodic_schedule.hpp"
+#include "zerometal/protocol.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
 namespace zerometal {
@@ -137,7 +138,9 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
   const auto& options = arguments.options;
   SocketCanTransport bus{arguments.interface};
   // Seeded by ECU, so that a fault given to several ECUs does not hit the same frames of each.
-  FaultyTransport transport{bus, static_cast<std::uint32_t>(options.id)};
+  // A freeze spares heartbeats: it models an ECU that is alive but has old data.
+  const auto heartbeat = encode(Heartbeat{.sender = options.id, .state = EcuState::starting, .sequence = 0});
+  FaultyTransport transport{bus, static_cast<std::uint32_t>(options.id), heartbeat.id()};
   const auto start = monotonic_now();
   const auto controller = make_controller(options, start);
   Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};

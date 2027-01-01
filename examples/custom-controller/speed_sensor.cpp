@@ -1,13 +1,12 @@
 // A custom ECU: publishes a simulated vehicle speed in every control cycle until the vehicle enters its
 // safe state.
 
-#include <array>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 
+#include "speed.hpp"
 #include "zerometal/can_frame.hpp"
 #include "zerometal/controller.hpp"
 #include "zerometal/ecu_main.hpp"
@@ -18,9 +17,6 @@ namespace {
 
 using namespace std::chrono_literals;
 using namespace zerometal;
-
-/// Two data bytes, the high one first: the speed in hundredths of a km/h.
-constexpr std::uint32_t speed_frame_id = 0x200;
 
 class SpeedSensor final : public Controller {
  public:
@@ -46,18 +42,18 @@ class SpeedSensor final : public Controller {
 
  private:
   /// Accelerates from 0 to 100 km/h in ten seconds, over and over.
-  void publish_speed(TimePoint now, Transport& transport) const {
+  void publish_speed(TimePoint now, Transport& transport) {
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>((now - start_) % 10s);
-    const auto speed = static_cast<std::uint32_t>(elapsed.count());
-    const std::array data{static_cast<std::byte>(speed >> 8U), static_cast<std::byte>(speed & 0xFFU)};
-    if (const auto frame = CanFrame::create(speed_frame_id, data)) {
-      // If the network is congested this value is lost; the next cycle sends a newer one.
-      static_cast<void>(transport.send(*frame));
-    }
+    const SensorValue speed{.sensor = speed_sensor_number,
+                            .value = static_cast<std::int32_t>(elapsed.count()),
+                            .counter = counter_++};
+    // If the network is congested this value is lost; the next cycle sends a newer one.
+    static_cast<void>(transport.send(encode(speed)));
   }
 
   SafetyStateMachine monitor_;
   TimePoint start_;
+  std::uint8_t counter_ = 0;
   bool safe_state_requested_ = false;
 };
 

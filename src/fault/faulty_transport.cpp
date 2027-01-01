@@ -13,8 +13,9 @@ CanFrame truncate(const CanFrame& frame) {
 
 }  // namespace
 
-FaultyTransport::FaultyTransport(Transport& transport, std::uint32_t seed)
-    : transport_{&transport}, random_{seed} {
+FaultyTransport::FaultyTransport(Transport& transport, std::uint32_t seed,
+                                 std::optional<std::uint32_t> never_frozen_id)
+    : transport_{&transport}, random_{seed}, never_frozen_id_{never_frozen_id} {
   delayed_.reserve(max_delayed_frames);
 }
 
@@ -25,6 +26,9 @@ void FaultyTransport::inject(const Fault& fault) {
       throw std::invalid_argument{"FaultyTransport: not a fault of the transport"};
     case FaultKind::mute:
       muted_ = true;
+      break;
+    case FaultKind::freeze:
+      frozen_ = true;
       break;
     case FaultKind::drop:
       drop_percent_ = fault.percent;
@@ -60,7 +64,8 @@ bool FaultyTransport::send(const CanFrame& frame) {
   if (muted_ || is_chosen(drop_percent_)) {
     return true;
   }
-  const auto outgoing = is_chosen(malform_percent_) ? truncate(frame) : frame;
+  const auto& current = frozen_ && frame.id() != never_frozen_id_ ? frozen(frame) : frame;
+  const auto outgoing = is_chosen(malform_percent_) ? truncate(current) : current;
   if (delay_ == Duration::zero()) {
     return transport_->send(outgoing);
   }
@@ -71,6 +76,10 @@ bool FaultyTransport::send(const CanFrame& frame) {
 std::optional<CanFrame> FaultyTransport::receive() { return transport_->receive(); }
 
 std::uint64_t FaultyTransport::dropped_count() const noexcept { return transport_->dropped_count(); }
+
+const CanFrame& FaultyTransport::frozen(const CanFrame& frame) {
+  return frozen_frames_.try_emplace(frame.id(), frame).first->second;
+}
 
 bool FaultyTransport::is_chosen(std::uint32_t percent) {
   // The standard fixes the output of mt19937 but not that of its distributions.

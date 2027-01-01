@@ -8,7 +8,8 @@ physical hardware. It is initially aimed at automotive electronic control units 
 **Status: early development.** Three virtual ECUs (braking, propulsion, safety) run as separate
 processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
 safe state. `zerometal boot` runs them and `zerometal status` shows their state. `boot`
-can also inject faults: an ECU that crashes, falls silent or misses its deadlines, and frames that are lost, malformed or late. A
+can also inject faults: an ECU that crashes, falls silent or misses its deadlines, and frames
+that are lost, malformed, late or out of date. A
 [JSON file](docs/configuration.md) can describe a vehicle with other ECUs, timeouts and faults, including
 [ECUs of your own](examples/custom-controller/README.md). The braking and propulsion ECUs do not model an actuator. Timing on one virtual machine is reported in
 [docs/measurements.md](docs/measurements.md). The [roadmap](docs/roadmap.md) describes what comes next.

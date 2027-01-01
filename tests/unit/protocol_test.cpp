@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
+#include <span>
 
 namespace {
 
@@ -25,6 +28,33 @@ TEST(Protocol, EncodesSafeStateRequestLayout) {
 
   EXPECT_EQ(frame.id(), 0x010U);
   EXPECT_TRUE(std::ranges::equal(frame.data(), std::array{std::byte{1}, std::byte{3}}));
+}
+
+TEST(Protocol, EncodesSensorValueLayout) {
+  const auto frame = encode(SensorValue{.sensor = 0x12, .value = -2, .counter = 0xAB});
+
+  EXPECT_EQ(frame.id(), 0x212U);
+  EXPECT_TRUE(std::ranges::equal(frame.data(), std::array{std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF},
+                                                          std::byte{0xFE}, std::byte{0xAB}}));
+}
+
+TEST(Protocol, DecodesEverySensorValue) {
+  using Limits = std::numeric_limits<std::int32_t>;
+  for (const std::int32_t number : {0, 1, -1, 0x12345678, Limits::min(), Limits::max()}) {
+    const SensorValue value{.sensor = 0xFF, .value = number, .counter = 255};
+    EXPECT_EQ(decode_sensor_value(encode(value)), value);
+  }
+}
+
+TEST(Protocol, RejectsFramesThatAreNotSensorValues) {
+  constexpr std::array<std::byte, 6> data{};
+  const std::span bytes{data};
+
+  EXPECT_TRUE(decode_sensor_value(CanFrame::create(0x200, bytes.first(5)).value()).has_value());
+  EXPECT_EQ(decode_sensor_value(CanFrame::create(0x1FF, bytes.first(5)).value()), std::nullopt);
+  EXPECT_EQ(decode_sensor_value(CanFrame::create(0x300, bytes.first(5)).value()), std::nullopt);
+  EXPECT_EQ(decode_sensor_value(CanFrame::create(0x200, bytes.first(4)).value()), std::nullopt);
+  EXPECT_EQ(decode_sensor_value(CanFrame::create(0x200, bytes).value()), std::nullopt);
 }
 
 TEST(Protocol, DecodesWhatItEncodes) {
