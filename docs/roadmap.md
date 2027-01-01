@@ -105,4 +105,5 @@ of one ECU at a time (see [architecture](architecture.md#replay)).
 ## Milestone 4: effects on the vehicle
 
 Done: a plant with a driver and simple brake, motor and motion models, so that a fault has a stopping distance (see
-[architecture](architecture.md#driving)).
+[architecture](architecture.md#driving)); checks that decide whether a run passed (see
+[configuration](configuration.md#checks)).

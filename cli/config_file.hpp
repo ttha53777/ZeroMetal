@@ -15,7 +15,7 @@ class ConfigError : public std::runtime_error {
 };
 
 /// Parses the JSON format described in docs/configuration.md. Paths are returned as written. What it leaves
-/// out keeps the value in a default-constructed BootOptions. Does not check for conflicts between faults; see
+/// out keeps the value in a default-constructed BootOptions. Does not look for conflicts; see
 /// find_conflict(). Throws ConfigError.
 [[nodiscard]] BootOptions parse_config(std::string_view text);
 

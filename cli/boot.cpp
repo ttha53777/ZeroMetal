@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "bus_watcher.hpp"
+#include "checks.hpp"
 #include "cli.hpp"
 #include "commands.hpp"
 #include "control_socket.hpp"
@@ -158,6 +160,20 @@ class RunFiles {
   bool failed_ = false;
 };
 
+/// Evaluates the checks of a run that is about to end, and tells the user the results.
+std::vector<Event> evaluate(const std::vector<Check>& checks, const CheckMonitor& monitor,
+                            std::ostream& err) {
+  std::vector<Event> events;
+  for (const auto& check : checks) {
+    const auto [passed, detail] = monitor.evaluate(check);
+    log(err, "check " + check.text + (passed ? " passed: " : " FAILED: ") + detail);
+    events.push_back({.time = log_time_now(),
+                      .ecu = {},
+                      .content = CheckEvaluated{.check = check.text, .passed = passed, .detail = detail}});
+  }
+  return events;
+}
+
 }  // namespace
 
 int boot(const BootOptions& options, std::ostream& err) {
@@ -178,6 +194,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   start_control_server(server, options.interface, err);
   BusWatcher bus{options.interface, options.vehicle};
   Supervisor vehicle{options, err};
+  CheckMonitor monitor{options.vehicle};
   const auto start = steady_clock::now();
   log(err, "running on " + options.interface + (options.duration ? "" : ", press Ctrl-C to stop"));
 
@@ -185,7 +202,9 @@ int boot(const BootOptions& options, std::ostream& err) {
   while (!stop_requested() && shutdown_requests.empty() && vehicle.any_running()) {
     const Duration now = steady_clock::now() - start;
     vehicle.update(now);
-    files.update(collect_events(vehicle, bus, err));
+    auto events = collect_events(vehicle, bus, err);
+    std::ranges::for_each(events, [&](const Event& event) { monitor.observe(event); });
+    files.update(std::move(events));
     if (server) {
       for (auto& request : server->poll()) {
         if (request.text() == "shutdown") {
@@ -201,6 +220,12 @@ int boot(const BootOptions& options, std::ostream& err) {
     std::this_thread::sleep_for(poll_interval);
   }
 
+  // Before the ECUs are stopped, as what they do then is not part of the scenario.
+  auto results = evaluate(options.checks, monitor, err);
+  const bool passed = std::ranges::all_of(
+      results, [](const Event& event) { return std::get<CheckEvaluated>(event.content).passed; });
+  files.update(std::move(results));
+
   const bool clean = vehicle.shutdown();
   const bool written = files.finish(collect_events(vehicle, bus, err));
   // Gone before the reply, so that whoever asked can start another vehicle at once.
@@ -208,7 +233,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   for (const auto& request : shutdown_requests) {
     request.succeed("");
   }
-  return clean && written ? exit_success : exit_failure;
+  return clean && passed && written ? exit_success : exit_failure;
 }
 
 }  // namespace zerometal::cli

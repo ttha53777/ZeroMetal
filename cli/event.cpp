@@ -78,6 +78,12 @@ class Describer {
       add("braking_distance_mm", *vehicle.braking_distance);
     }
   }
+  void operator()(const CheckEvaluated& result) const {
+    name("check_evaluated");
+    add("check", result.check);
+    add("passed", result.passed);
+    add("detail", result.detail);
+  }
   void operator()(const RunEnded& run) const {
     name("run_ended");
     add("clean", run.clean);

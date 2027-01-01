@@ -60,6 +60,12 @@ TEST(FormatEvent, HasOneFormPerEvent) {
                           .ecu = "",
                           .content = cli::VehicleStopped{.distance = 53000, .braking_distance = {}}}),
             R"({"time":1436509052.249713,"event":"vehicle_stopped","distance_mm":53000})");
+  EXPECT_EQ(
+      format_event(
+          {.time = time,
+           .ecu = "",
+           .content = cli::CheckEvaluated{.check = "stops-within=15m", .passed = false, .detail = "no"}}),
+      R"({"time":1436509052.249713,"event":"check_evaluated","check":"stops-within=15m","passed":false,"detail":"no"})");
   EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::RunEnded{false}}),
             R"({"time":1436509052.249713,"event":"run_ended","clean":false})");
 }

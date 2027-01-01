@@ -62,7 +62,7 @@ same directory as `zerometal`.
 It runs in the foreground until Ctrl-C, `SIGTERM`, `--duration` or the end of every ECU. It reports an
 ECU that ends but keeps the others running. Its exit status is 0 only if every ECU ran until it was
 asked to stop and then stopped cleanly. An injected crash does not count as a failure, and entering the
-safe state does not affect it.
+safe state does not affect it. [Checks](configuration.md#checks) make the exit status depend on how the vehicle reacted.
 
 `zerometal status` needs no connection to `boot`. It listens to the bus for 200 ms without sending, and
 prints the last state and heartbeat heard from each ECU and any safe-state request. Its exit status is
@@ -162,6 +162,7 @@ name, `ecu`.
 | `driver_braked`        | `speed_mm_per_s`, `distance_mm` | The [driver](#driving) began to brake                |
 | `vehicle_stopped`      | `distance_mm`, `braking_distance_mm` | The vehicle stands. The second value, since the driver began to brake, is missing if that was not before |
 | `cycles_timed`         | `cycles`, `start_delay_us`, `duration_us` | The [timing](#execution-timing) of an ECU that ended, as it last reported it. Follows `ecu_ended` |
+| `check_evaluated`      | `check`, `passed`, `detail` | The result of a [check](configuration.md#checks), just before the ECUs are stopped |
 | `run_ended`            | `clean`            | `true` if every ECU ran until it was asked to stop, or was crashed on purpose |
 
 State changes, missed deadlines, timing and every fault but `crash` are reported by the ECU itself, with the time at which
@@ -335,7 +336,8 @@ the vehicle:
 
 These are typical of three runs each on one virtual machine. They vary by a metre or so with the moment at which a
 fault takes effect, and by more if a pause of the machine leads to the safe state before the driver brakes.
-`boot` prints the distance when the vehicle stops, `trace` shows the motion, and the [event log](#event-log) has both
+The file has the [check](configuration.md#checks) `stops-within=15m`, so `boot` exits with status 1 if one
+of the brakes crashes. It prints the distance when the vehicle stops, `trace` shows the motion, and the [event log](#event-log) has both
 moments.
 
 What passes between the ECUs and the plant:

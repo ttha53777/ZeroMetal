@@ -9,6 +9,9 @@ line, the file formats and the SDK.
   the driver's demands into forces, and bring the vehicle to a stop in the safe state. `configs/emergency-stop.json`
   uses it.
 - `boot` prints the distance in which the vehicle stopped. The event log has `driver_braked` and `vehicle_stopped`.
+- Checks such as `stops-within=15m`, in the vehicle file or as `boot --check`, make `boot` exit with status 1 if the
+  vehicle did not react as required. The event log has `check_evaluated`. `configs/split-brakes.json` and
+  `configs/emergency-stop.json` have one each.
 - CAN identifiers from `0x700` on are reserved for physical signals, which faults do not affect.
 
 ## 0.1.0 - 2027-01-01

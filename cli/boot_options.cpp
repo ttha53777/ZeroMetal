@@ -34,6 +34,16 @@ std::optional<std::string> find_conflict(const BootOptions& options) {
       return "the same fault is given twice for " + ecu;
     }
   }
+  for (auto check = options.checks.begin(); check != options.checks.end(); ++check) {
+    for (auto other = options.checks.begin(); other != check; ++other) {
+      if (other->kind == check->kind) {
+        return "the same check is given twice: " + other->text + " and " + check->text;
+      }
+      if (other->kind != CheckKind::stops_within && check->kind != CheckKind::stops_within) {
+        return "these checks cannot both pass: " + other->text + " and " + check->text;
+      }
+    }
+  }
   return std::nullopt;
 }
 

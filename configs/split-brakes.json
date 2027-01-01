@@ -6,5 +6,6 @@
     { "name": "propulsion", "id": 4, "controller": "propulsion" }
   ],
   "duration": "5s",
-  "faults": ["crash:rear-brakes@2s"]
+  "faults": ["crash:rear-brakes@2s"],
+  "checks": ["safe-state-within=150ms"]
 }

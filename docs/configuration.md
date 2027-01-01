@@ -15,7 +15,8 @@ spells out.
     { "name": "propulsion", "id": 4, "controller": "propulsion" }
   ],
   "duration": "5s",
-  "faults": ["crash:rear-brakes@2s"]
+  "faults": ["crash:rear-brakes@2s"],
+  "checks": ["safe-state-within=150ms"]
 }
 ```
 
@@ -33,6 +34,7 @@ Every key of the outer object is optional. What is left out has the same value a
 | `timeouts.heartbeat` | Silence after which a peer counts as lost; more than the 20 ms between heartbeats | `60ms` |
 | `duration`           | `boot` stops after this long                                          | until interrupted |
 | `faults`             | Faults to inject, written as for [`--fault`](architecture.md#fault-injection) | none |
+| `checks`             | What must be true of the run, see [below](#checks)                    | none     |
 
 Times are strings with a whole number and a unit, `ms` or `s`.
 
@@ -50,6 +52,45 @@ The safety ECU watches all the others, and each of them watches the safety ECU.
 
 A short heartbeat timeout detects a loss sooner but leaves less room for scheduling delays; see
 [measurements.md](measurements.md) for the jitter on one machine.
+
+## Checks
+
+A check turns a run into a test: `boot` exits with status 1 if one fails.
+
+| Check                         | Passes if                                                                |
+|-------------------------------|--------------------------------------------------------------------------|
+| `safe-state-within=<time>`    | Every ECU entered its safe state at most this long after the first fault |
+| `stops-within=<distance>`     | The vehicle stopped at most this far from where the driver began to brake |
+| `stays-operational`           | Every ECU became operational, and none entered its safe state or ended   |
+
+`zerometal boot --check <check>` adds one to those in the file. Each kind can be given once, and
+`safe-state-within` and `stays-operational` exclude each other. A distance is in metres with up to three decimals, such
+as `12.5m`.
+
+- `safe-state-within` fails if no fault was injected, or if an ECU entered its safe state before the first fault, as
+  the run then did not test what it was meant to. It expects nothing of an ECU that ended within the time, such as
+  the one that crashed, or of the [plant](architecture.md#driving).
+- `stops-within` needs a plant. It passes if the vehicle stopped before the driver braked, as it does when an earlier
+  fault leads to the safe state.
+- States come from the reports of the ECUs, which `ecu_main` sends. A [custom program](#custom-programs) that does not
+  use it reports none, so both checks of states fail.
+
+The checks are evaluated when the run ends, before the ECUs are stopped. `boot` prints each result with what it
+observed, and the [event log](architecture.md#event-log) has them as `check_evaluated`.
+
+### In continuous integration
+
+A GitHub Actions job on `ubuntu-24.04` can run a scenario once ZeroMetal is built, as in
+[ci.yml](../.github/workflows/ci.yml):
+
+```yaml
+- run: sudo scripts/setup-vcan.sh
+- run: build/Linux/release/bin/zerometal boot configs/split-brakes.json --events run.jsonl
+```
+
+Shared machines pause. A pause longer than the heartbeat timeout can look like a lost ECU, and one that is shorter
+still adds to every measured time. Choose limits with room for that, use a longer `timeouts.heartbeat` if the scenario allows
+it, and look at the event log before you blame the controller. A limit that only just passes measures the machine.
 
 ## Custom programs
 
@@ -74,7 +115,8 @@ A custom program cannot replace the safety ECU, and cannot be given further argu
 
 ## Options and errors
 
-`--interface` and `--duration` take precedence over the file. `--fault` adds to the faults in the file.
+`--interface` and `--duration` take precedence over the file. `--fault` and `--check` add to the
+faults and checks in the file.
 
 A file with a mistake is rejected before anything starts, with exit status 2 and a message that says where
 it is. Unknown and repeated keys are mistakes. Standard JSON has no comments, and none are accepted.

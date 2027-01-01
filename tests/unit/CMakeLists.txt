@@ -5,6 +5,7 @@ add_executable(
   can_frame_test.cpp
   can_log_test.cpp
   capture_test.cpp
+  checks_test.cpp
   cli_test.cpp
   config_file_test.cpp
   duration_histogram_test.cpp

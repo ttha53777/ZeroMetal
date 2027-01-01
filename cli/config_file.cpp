@@ -186,11 +186,26 @@ std::vector<EcuFault> read_faults(const json& value, const VehicleConfig& vehicl
   return faults;
 }
 
+std::vector<Check> read_checks(const json& value) {
+  const std::string key = "checks";
+  std::vector<Check> checks;
+  for (const auto& entry : read_array(value, key)) {
+    const auto where = key + "[" + std::to_string(checks.size()) + "]";
+    const auto& text = read_string(entry, where);
+    const auto check = parse_check(text);
+    if (!check) {
+      fail(where, "invalid check: " + quote(text));
+    }
+    checks.push_back(*check);
+  }
+  return checks;
+}
+
 }  // namespace
 
 BootOptions parse_config(std::string_view text) {
   const json root = parse_json(text);
-  check_object(root, "", {"interface", "duration", "timeouts", "ecus", "faults"});
+  check_object(root, "", {"interface", "duration", "timeouts", "ecus", "faults", "checks"});
   BootOptions options;
   if (root.contains("interface")) {
     options.interface = read_string(root["interface"], "interface");
@@ -206,6 +221,9 @@ BootOptions parse_config(std::string_view text) {
   }
   if (root.contains("faults")) {
     options.faults = read_faults(root["faults"], options.vehicle);
+  }
+  if (root.contains("checks")) {
+    options.checks = read_checks(root["checks"]);
   }
   return options;
 }

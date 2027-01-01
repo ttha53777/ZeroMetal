@@ -25,6 +25,9 @@ inline constexpr std::array<std::string_view, 4> controllers{"safety", "braking"
 /// The executable that watches all the other ECUs, which in turn watch it.
 inline constexpr std::string_view safety_controller = "safety";
 
+/// The executable that stands for the driver and the motion of the vehicle. It has no safe state.
+inline constexpr std::string_view plant_controller = "plant";
+
 /// The ECUs that the safety ECU monitors.
 inline constexpr std::array monitored_ecus{EcuId::braking, EcuId::propulsion};
 

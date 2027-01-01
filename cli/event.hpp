@@ -47,6 +47,13 @@ struct VehicleStopped {
   std::optional<std::uint32_t> braking_distance;  ///< Since the driver began to brake, if that was before.
 };
 
+/// A check that `boot` was given was evaluated, at the end of the run but before the ECUs are stopped.
+struct CheckEvaluated {
+  std::string check;
+  bool passed;
+  std::string detail;
+};
+
 struct RunEnded {
   bool clean;  ///< Whether every ECU ran until it was asked to stop, or was crashed on purpose.
 };
@@ -57,7 +64,7 @@ struct Event {
   LogTime time;
   std::string ecu;  ///< The ECU concerned; for SafeStateRequested the one at fault; otherwise empty.
   std::variant<RunStarted, EcuStarted, EcuState, Fault, DeadlinesMissed, SafeStateRequested, ExitStatus,
-               CycleTiming, DriverBraked, VehicleStopped, RunEnded>
+               CycleTiming, DriverBraked, VehicleStopped, CheckEvaluated, RunEnded>
       content;
 };
 

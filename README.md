@@ -31,7 +31,15 @@ only way it could find out on a real bus.
 
 What that means on the road depends on when it happens. In `configs/emergency-stop.json` the vehicle drives at 50 km/h
 and the driver brakes as hard as possible. In a simple model of its motion it stops after 12.5 m, and after 23.8 m if the
-rear brakes crash at that moment. [Driving](docs/architecture.md#driving) has more cases and the limits of the model.
+rear brakes crash at that moment. The file requires 15 m, so the second run fails, as a test does, with exit status 1:
+
+```
+$ zerometal boot configs/emergency-stop.json --fault crash:rear-brakes@3s
+...
+zerometal: check stops-within=15m FAILED: the vehicle stopped 23.822 m after the driver braked
+```
+
+[Driving](docs/architecture.md#driving) has more cases and the limits of the model.
 
 ## What it does
 
@@ -39,6 +47,8 @@ rear brakes crash at that moment. [Driving](docs/architecture.md#driving) has mo
   delayed frames, and control cycles that overrun their deadline.
 - **Your own controllers**, written in C++ against a small SDK and added to a vehicle in a
   [JSON file](docs/configuration.md). See the [cruise control example](examples/custom-controller/README.md).
+- **Pass or fail**: [checks](docs/configuration.md#checks) on the time to the safe state, the stopping distance or the
+  absence of false alarms decide the exit status of a run, so a CI job can run a scenario.
 - **Control of a live run** from another shell: `status`, `inspect`, `fault` and `shutdown`.
 - **Recordings** in the `candump` format, which can-utils can read and replay, and an event log as JSON Lines on the same
   clock.

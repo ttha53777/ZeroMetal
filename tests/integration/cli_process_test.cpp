@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "can_bus_test.hpp"
@@ -368,17 +369,24 @@ TEST_F(CliProcessTest, LosingBrakesMakesTheVehicleStopLater) {
         return stopped;
       },
       10s));
+  // Gives boot time to read the last frame as well.
+  std::this_thread::sleep_for(200ms);
   boot.signal(SIGINT);
-  EXPECT_EQ(wait_for_exit(boot), success);
+  // The file requires the vehicle to stop within 15 m.
+  EXPECT_EQ(wait_for_exit(boot), failure);
 
+  std::vector<bool> checks;
   double braking_distance = 0;
   std::ifstream file{events};
   for (std::string line; std::getline(file, line);) {
     const auto event = nlohmann::json::parse(line);
     if (event.at("event") == "vehicle_stopped") {
       braking_distance = event.at("braking_distance_mm").get<double>() / 1000;
+    } else if (event.at("event") == "check_evaluated") {
+      checks.push_back(event.at("passed").get<bool>());
     }
   }
+  EXPECT_EQ(checks, std::vector{false});
   // About 13 m with all brakes, see driving_test.cpp.
   EXPECT_GT(braking_distance, 17);
   EXPECT_LT(braking_distance, 28);
@@ -461,6 +469,20 @@ TEST_F(ConfiguredVehicleTest, PassesTheTimeoutsToTheEcus) {
   EXPECT_EQ(wait_for_exit(boot), success);
   EXPECT_EQ(request(), std::nullopt);
   EXPECT_TRUE(in_state(EcuId{20}, EcuState::operational));
+}
+
+TEST_F(ConfiguredVehicleTest, ChecksDecideTheExitStatus) {
+  // With a longer timeout, so that a short pause of the machine does not lead to the safe state.
+  write_config(R"("duration": "2s", "timeouts": {"heartbeat": "300ms"}, "faults": ["crash:rear@1s"])");
+  const auto run = [&](const std::string& check) {
+    ChildProcess boot{ZEROMETAL_CLI, {"boot", path(), "--check", check}};
+    return wait_for_exit(boot);
+  };
+  EXPECT_EQ(run("safe-state-within=900ms"), success);
+  EXPECT_EQ(run("safe-state-within=100ms"), failure);
+  EXPECT_EQ(run("stays-operational"), failure);
+  // There is no plant in this vehicle.
+  EXPECT_EQ(run("stops-within=100m"), failure);
 }
 
 class CustomProgramTest : public ConfiguredVehicleTest {

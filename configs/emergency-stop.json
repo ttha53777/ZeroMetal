@@ -6,5 +6,6 @@
     { "name": "propulsion", "id": 4, "controller": "propulsion" },
     { "name": "plant", "id": 5, "controller": "plant" }
   ],
-  "duration": "8s"
+  "duration": "8s",
+  "checks": ["stops-within=15m"]
 }

@@ -60,4 +60,18 @@ TEST(FindConflict, RejectsTheSameFaultTwice) {
             std::nullopt);
 }
 
+TEST(FindConflict, RejectsChecksThatCannotAllPass) {
+  const auto conflict = [](const std::vector<std::string_view>& checks) {
+    BootOptions options;
+    for (const auto text : checks) {
+      options.checks.push_back(*zerometal::cli::parse_check(text));
+    }
+    return find_conflict(options);
+  };
+  EXPECT_EQ(conflict({"safe-state-within=100ms", "stops-within=15m"}), std::nullopt);
+  EXPECT_EQ(conflict({"stops-within=15m", "stays-operational"}), std::nullopt);
+  EXPECT_NE(conflict({"stops-within=15m", "stays-operational", "stops-within=20m"}), std::nullopt);
+  EXPECT_NE(conflict({"stays-operational", "safe-state-within=100ms"}), std::nullopt);
+}
+
 }  // namespace
