@@ -13,6 +13,7 @@ namespace zerometal {
 enum class EcuState : std::uint8_t { starting = 0, operational = 1, safe_state = 2 };
 
 [[nodiscard]] std::string_view to_string(EcuState state) noexcept;
+[[nodiscard]] std::string_view to_string(SafetyFaultKind kind) noexcept;
 
 /// Periodic proof that a controller is running. Sent with identifier 0x100 + sender.
 struct Heartbeat {

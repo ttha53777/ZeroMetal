@@ -14,11 +14,6 @@ namespace zerometal::cli {
 
 VehicleStatus::VehicleStatus(VehicleConfig vehicle) : vehicle_{std::move(vehicle)} {}
 
-std::string VehicleStatus::name_of(EcuId id) const {
-  const auto ecu = std::ranges::find(vehicle_.ecus, id, &EcuConfig::id);
-  return ecu != vehicle_.ecus.end() ? ecu->name : "ECU " + std::to_string(static_cast<unsigned int>(id));
-}
-
 void VehicleStatus::on_frame(const CanFrame& frame, TimePoint now) {
   if (const auto heartbeat = decode_heartbeat(frame)) {
     heartbeats_.insert_or_assign(heartbeat->sender, LastHeartbeat{.state = heartbeat->state, .time = now});
@@ -45,14 +40,14 @@ void VehicleStatus::print(std::ostream& out, TimePoint now) const {
   }
   std::size_t longest_name = 0;
   for (const auto id : ids) {
-    longest_name = std::max(longest_name, name_of(id).size());
+    longest_name = std::max(longest_name, name_of(id, vehicle_).size());
   }
   const int name_width = static_cast<int>(longest_name) + 2;
   constexpr int state_width = 13;
   out << std::left << std::setw(name_width) << "ECU" << std::setw(state_width) << "STATE"
       << "LAST HEARTBEAT\n";
   for (const auto id : ids) {
-    out << std::setw(name_width) << name_of(id) << std::setw(state_width);
+    out << std::setw(name_width) << name_of(id, vehicle_) << std::setw(state_width);
     const auto entry = heartbeats_.find(id);
     if (entry == heartbeats_.end()) {
       out << "unknown" << "none heard\n";
@@ -63,9 +58,8 @@ void VehicleStatus::print(std::ostream& out, TimePoint now) const {
         << " ms ago\n";
   }
   if (request_) {
-    out << "Safe state requested: " << name_of(request_->ecu)
-        << (request_->kind == SafetyFaultKind::startup_timeout ? " startup timeout\n"
-                                                               : " heartbeat timeout\n");
+    out << "Safe state requested: " << name_of(request_->ecu, vehicle_) << ' ' << to_string(request_->kind)
+        << '\n';
   }
 }
 

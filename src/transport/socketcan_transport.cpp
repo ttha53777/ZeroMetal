@@ -5,11 +5,14 @@
 #include <linux/sock_diag.h>
 #include <net/if.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <system_error>
 
@@ -31,9 +34,31 @@ std::optional<std::uint32_t> read_drop_counter(int socket) noexcept {
   return std::get<SK_MEMINFO_DROPS>(info);
 }
 
+/// Converts the result of receiving a frame. Returns nullopt if none was waiting.
+std::optional<CanFrame> to_frame(const can_frame& raw, ssize_t received) {
+  if (received < 0) {
+    if (errno == EAGAIN) {
+      return std::nullopt;
+    }
+    throw_error(errno, "receive failed");
+  }
+
+  // The filter and the default socket options only let valid frames through.
+  const auto data = std::as_bytes(std::span{raw.data});
+  const std::size_t length = raw.len;  // NOLINT(cppcoreguidelines-pro-type-union-access): as in send().
+  if (received != sizeof(raw) || length > data.size()) {
+    throw_error(EBADMSG, "received a malformed frame");
+  }
+  auto frame = CanFrame::create(raw.can_id, data.first(length));
+  if (!frame) {
+    throw_error(EBADMSG, "received a malformed frame");
+  }
+  return frame;
+}
+
 }  // namespace
 
-SocketCanTransport::SocketCanTransport(const std::string& interface)
+SocketCanTransport::SocketCanTransport(const std::string& interface, Timestamps timestamps)
     : socket_{::socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, CAN_RAW)} {
   if (socket_.get() < 0) {
     throw_error(errno, "cannot open a CAN socket");
@@ -49,6 +74,12 @@ SocketCanTransport::SocketCanTransport(const std::string& interface)
   if (::setsockopt(socket_.get(), SOL_CAN_RAW, CAN_RAW_FILTER, &standard_data_frames,
                    sizeof(standard_data_frames)) != 0) {
     throw_error(errno, "cannot set the receive filter");
+  }
+
+  const int enable_timestamps = timestamps == Timestamps::on ? 1 : 0;
+  if (::setsockopt(socket_.get(), SOL_SOCKET, SO_TIMESTAMP, &enable_timestamps, sizeof(enable_timestamps)) !=
+      0) {
+    throw_error(errno, "cannot enable timestamps");
   }
 
   sockaddr_can address{};
@@ -96,24 +127,32 @@ bool SocketCanTransport::send(const CanFrame& frame) {
 std::optional<CanFrame> SocketCanTransport::receive() {
   can_frame raw{};
   const auto received = ::recv(socket_.get(), &raw, sizeof(raw), 0);
-  if (received < 0) {
-    if (errno == EAGAIN) {
-      return std::nullopt;
-    }
-    throw_error(errno, "receive failed");
+  return to_frame(raw, received);
+}
+
+std::optional<TimedFrame> SocketCanTransport::receive_with_time() {
+  can_frame raw{};
+  iovec buffer{.iov_base = &raw, .iov_len = sizeof(raw)};
+  alignas(cmsghdr) std::array<std::byte, CMSG_SPACE(sizeof(timeval))> control{};
+  msghdr message{};
+  message.msg_iov = &buffer;
+  message.msg_iovlen = 1;
+  message.msg_control = control.data();
+  message.msg_controllen = control.size();
+  const auto frame = to_frame(raw, ::recvmsg(socket_.get(), &message, 0));
+  if (!frame) {
+    return std::nullopt;
   }
 
-  // The filter and the default socket options only let valid frames through.
-  const auto data = std::as_bytes(std::span{raw.data});
-  const std::size_t length = raw.len;  // NOLINT(cppcoreguidelines-pro-type-union-access): as in send().
-  if (received != sizeof(raw) || length > data.size()) {
-    throw_error(EBADMSG, "received a malformed frame");
+  const auto* const header = CMSG_FIRSTHDR(&message);
+  if (header == nullptr || header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_TIMESTAMP) {
+    throw_error(ENODATA, "received a frame without timestamp");
   }
-  auto frame = CanFrame::create(raw.can_id, data.first(length));
-  if (!frame) {
-    throw_error(EBADMSG, "received a malformed frame");
-  }
-  return frame;
+  timeval time{};
+  std::memcpy(&time, CMSG_DATA(header), sizeof(time));
+  return TimedFrame{
+      .time = LogTime{std::chrono::seconds{time.tv_sec} + std::chrono::microseconds{time.tv_usec}},
+      .frame = *frame};
 }
 
 std::uint64_t SocketCanTransport::dropped_count() const noexcept {

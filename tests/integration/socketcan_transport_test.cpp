@@ -143,6 +143,27 @@ TEST_F(SocketCanTransportTest, IgnoresExtendedAndRemoteFrames) {
   EXPECT_EQ(wait_for_frame(receiver), make_frame(7));
 }
 
+TEST_F(SocketCanTransportTest, ReportsWhenAFrameArrivedNotWhenItWasRead) {
+  const auto now = [] {
+    return std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::system_clock::now());
+  };
+  SocketCanTransport sender{interface()};
+  SocketCanTransport receiver{interface(), SocketCanTransport::Timestamps::on};
+  EXPECT_EQ(receiver.receive_with_time(), std::nullopt);
+
+  const auto before = now();
+  ASSERT_TRUE(sender.send(make_frame(0x123)));
+  const auto after = now();
+  std::this_thread::sleep_for(50ms);
+
+  const auto entry = receiver.receive_with_time();
+  ASSERT_TRUE(entry.has_value());
+  EXPECT_EQ(entry->frame, make_frame(0x123));
+  EXPECT_GE(entry->time, before);
+  // On vcan a frame normally arrives while it is being sent, but may have to wait for a moment.
+  EXPECT_LE(entry->time, after + 40ms);
+}
+
 TEST_F(SocketCanTransportTest, CountsEveryFrameDroppedByFullQueue) {
   SocketCanTransport sender{interface()};
   SocketCanTransport receiver{interface()};

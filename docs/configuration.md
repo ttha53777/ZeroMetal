@@ -75,6 +75,6 @@ A custom program cannot replace the safety ECU, and cannot be given further argu
 A file with a mistake is rejected before anything starts, with exit status 2 and a message that says where
 it is. Unknown and repeated keys are mistakes. Standard JSON has no comments, and none are accepted.
 
-`status` uses only `interface`, `ecus` and `timeouts.heartbeat` from the file. It cannot tell which file a
+`trace` uses only `interface` and `ecus`. `status` uses only `interface`, `ecus` and `timeouts.heartbeat` from the file. It cannot tell which file a
 running vehicle was started with: given another one, it shows the wrong names. ECUs that were heard but are
 not in the file are listed by number and do not affect the exit status.

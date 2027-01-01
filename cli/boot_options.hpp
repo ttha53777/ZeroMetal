@@ -18,11 +18,13 @@ struct EcuFault {
   friend bool operator==(const EcuFault&, const EcuFault&) = default;
 };
 
+/// Also used by other commands, each of which ignores what does not apply to it.
 struct BootOptions {
   std::string interface = "vcan0";
   std::optional<Duration> duration;  ///< Without one, runs until interrupted.
   VehicleConfig vehicle = built_in_vehicle();
   std::vector<EcuFault> faults;
+  std::string recording;  ///< The file that `boot` writes or `trace` reads, or empty.
 };
 
 /// Parses a fault as described for parse_fault(), with `:<ecu>` after its kind, such as

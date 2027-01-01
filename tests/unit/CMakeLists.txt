@@ -2,6 +2,7 @@ add_executable(
   zerometal_unit_tests
   boot_options_test.cpp
   can_frame_test.cpp
+  can_log_test.cpp
   cli_test.cpp
   config_file_test.cpp
   duration_test.cpp
@@ -16,6 +17,7 @@ add_executable(
   safety_state_machine_test.cpp
   simulated_clock_test.cpp
   summary_test.cpp
+  trace_test.cpp
   value_monitor_test.cpp
   vehicle_status_test.cpp
   version_test.cpp)

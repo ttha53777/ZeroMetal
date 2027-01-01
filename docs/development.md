@@ -90,6 +90,7 @@ On a system with a `vcan0` interface:
 cd ~/build/debug/bin
 ./zerometal boot                    # until Ctrl-C; or: boot --duration 30s
 ./zerometal status                  # in another shell, like the following
+./zerometal trace                   # every frame, until Ctrl-C
 ./zerometal inspect braking         # process, missed deadlines and faults
 ./zerometal fault braking drop=30%  # lose some of its frames
 ./zerometal shutdown

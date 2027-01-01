@@ -23,6 +23,9 @@ struct VehicleConfig {
   SafetyTimeouts timeouts;
 };
 
+/// The name of an ECU, or `ECU <id>` if it is not part of the vehicle.
+[[nodiscard]] std::string name_of(EcuId id, const VehicleConfig& vehicle);
+
 /// The vehicle used when none is configured.
 [[nodiscard]] VehicleConfig built_in_vehicle();
 

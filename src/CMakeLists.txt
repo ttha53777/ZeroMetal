@@ -15,7 +15,7 @@ target_compile_features(zerometal_core PUBLIC cxx_std_20)
 target_link_libraries(zerometal_core PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_core)
 
-add_library(zerometal_transport transport/in_memory_transport.cpp)
+add_library(zerometal_transport transport/can_log.cpp transport/in_memory_transport.cpp)
 add_library(zerometal::transport ALIAS zerometal_transport)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

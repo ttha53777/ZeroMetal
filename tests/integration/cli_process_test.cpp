@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -15,6 +16,7 @@
 
 #include "can_bus_test.hpp"
 #include "cli.hpp"
+#include "zerometal/can_log.hpp"
 #include "zerometal/child_process.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
@@ -34,7 +36,7 @@ class CliProcessTest : public zerometal::testing::CanBusTest {
     std::string err;
   };
 
-  /// Runs a command that controls the vehicle on the interface under test, within this process.
+  /// Runs a command on the interface under test, within this process.
   [[nodiscard]] Result control(std::vector<std::string_view> args) const {
     args.insert(args.end(), {"--interface", interface()});
     std::ostringstream out;
@@ -171,6 +173,62 @@ TEST_F(CliProcessTest, InspectShowsDeadlinesThatNobodyElseNotices) {
     return missed;
   };
   EXPECT_TRUE(observe_until([&] { return missed_deadlines() >= 100; }));
+
+  EXPECT_EQ(control({"shutdown"}).status, cli::exit_success);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(CliProcessTest, RecordsTheRun) {
+  const std::string path = ::testing::TempDir() + "zerometal_recording_" + interface() + ".log";
+  std::filesystem::remove(path);
+  const auto now = [] {
+    return std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::system_clock::now());
+  };
+  const LogTime before = now();
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface(), "--record", path}};
+  ASSERT_TRUE(observe_all_operational());
+  ASSERT_EQ(control({"fault", "braking", "crash"}).status, cli::exit_success);
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
+  ASSERT_EQ(control({"shutdown"}).status, cli::exit_success);
+  EXPECT_EQ(wait_for_exit(boot), success);
+  const LogTime after = now();
+
+  std::set<EcuId> started;
+  std::optional<SafeStateRequest> recorded_request;
+  std::ifstream file{path};
+  for (std::string line; std::getline(file, line);) {
+    const auto entry = parse_log_line(line);
+    ASSERT_TRUE(entry.has_value()) << line;
+    // Not compared with the line before: frames sent at the same moment can arrive out of order.
+    EXPECT_TRUE(entry->time >= before && entry->time <= after) << line;
+    if (const auto heartbeat = decode_heartbeat(entry->frame); heartbeat && heartbeat->sequence == 0) {
+      started.insert(heartbeat->sender);  // Recorded from the very first heartbeat.
+    } else if (const auto request = decode_safe_state_request(entry->frame)) {
+      recorded_request = request;
+    }
+  }
+  EXPECT_EQ(started, (std::set{EcuId::safety, EcuId::braking, EcuId::propulsion}));
+  EXPECT_EQ(recorded_request,
+            (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId::braking}));
+
+  // A second run does not overwrite the first.
+  const auto size = std::filesystem::file_size(path);
+  ChildProcess again{ZEROMETAL_CLI, {"boot", "--interface", interface(), "--record", path}};
+  EXPECT_EQ(wait_for_exit(again), failure);
+  EXPECT_EQ(std::filesystem::file_size(path), size);
+  std::filesystem::remove(path);
+}
+
+TEST_F(CliProcessTest, TracePrintsFramesAsTheyArrive) {
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface()}};
+  ASSERT_TRUE(observe_all_operational());
+
+  const auto trace = control({"trace", "--duration", "200ms"});
+  EXPECT_EQ(trace.status, cli::exit_success) << trace.err;
+  for (const std::string name : {"safety", "braking", "propulsion"}) {
+    EXPECT_NE(trace.out.find("  " + name + " "), std::string::npos) << trace.out;
+  }
+  EXPECT_NE(trace.out.find(", operational\n"), std::string::npos) << trace.out;
 
   EXPECT_EQ(control({"shutdown"}).status, cli::exit_success);
   EXPECT_EQ(wait_for_exit(boot), success);

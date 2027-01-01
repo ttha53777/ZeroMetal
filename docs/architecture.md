@@ -24,14 +24,14 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot` |
+| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot`, recording and tracing |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
 | Fault         | `src/fault`          | Fault descriptions; transport decorator that injects communication faults | Implemented |
-| Observability | `src/observability`  | Structured events, traces, timing, recording        | Planned |
+| Observability | `src/observability`  | Structured events, execution timing | Planned; recording and tracing of frames are in `cli` and `src/transport` |
 
 Directories are created when their first code lands.
 
@@ -100,6 +100,38 @@ sent, not that the ECU acted on it. A fault that was injected cannot be removed,
 replaces it.
 
 The state of an ECU is not part of `inspect`; `zerometal status` learns it from the network, as another ECU would.
+
+## Recording and tracing
+
+`zerometal boot --record <file>` writes every frame on the bus to a file, from before the first ECU starts until
+after the last has stopped. `zerometal trace` prints frames with their meaning as they arrive, and
+`zerometal trace --from <file>` does the same for a recording:
+
+```
+    0.513201  braking     heartbeat 25, operational
+    0.569922  safety      safe-state request, braking heartbeat timeout
+```
+
+Both `trace` commands accept a [configuration file](configuration.md), from which they take the names of the ECUs.
+Times count from the first frame printed.
+
+A recording is a text file in the format that `candump -l` writes, one frame per line:
+`(1436509052.249713) vcan0 123#DEADBEEF`. Tools from can-utils such as `canplayer` read it, and `trace` reads logs
+made by `candump`. The times are those at which the kernel received the frames, so they do not depend on when `boot`
+reads them. They are in real time, and jump if the system clock is set.
+
+Lines are in the order in which the frames reached the recorder. Two ECUs that send at the same moment from different
+processors can appear a microsecond out of order, and a second recorder may see them the other way round. `candump`
+behaves the same.
+
+What a recording does not contain:
+
+- Faults, state changes inside an ECU and missed deadlines. Only their effects on the bus are visible.
+- Extended, remote, error and CAN FD frames, which ZeroMetal does not support. `trace` stops at such a line.
+- Frames that arrive while the queue of the socket is full. `boot` and `trace` report how many were lost.
+
+An existing file is never overwritten. If writing fails during a run, for example because the disk is full, the run
+continues without the recording and `boot` exits with status 1.
 
 ## Transport
 

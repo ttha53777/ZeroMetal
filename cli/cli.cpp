@@ -9,6 +9,7 @@
 #include "boot_options.hpp"
 #include "commands.hpp"
 #include "config_file.hpp"
+#include "trace.hpp"
 #include "zerometal/duration.hpp"
 #include "zerometal/version.hpp"
 
@@ -18,13 +19,16 @@ namespace {
 constexpr std::string_view usage =
     "Usage: zerometal boot [<file>] [options]\n"
     "       zerometal status [<file>] [--interface <name>]\n"
+    "       zerometal trace [<file>] [--interface <name>] [--duration <time>]\n"
+    "       zerometal trace [<file>] --from <recording>\n"
     "       zerometal inspect <ecu> [--interface <name>]\n"
     "       zerometal fault <ecu> <fault> [--interface <name>]\n"
     "       zerometal shutdown [--interface <name>]\n"
     "\n"
-    "Commands (Linux only):\n"
+    "Commands, for Linux except where noted:\n"
     "  boot        Run the ECUs of a vehicle until Ctrl-C\n"
     "  status      Listen to the bus briefly and print the state of each ECU\n"
+    "  trace       Print every frame on the bus, or in a recording (on any system), with its meaning\n"
     "  inspect     Print the process, missed deadlines and faults of an ECU\n"
     "  fault       Inject a fault at once, such as crash or drop=30%\n"
     "  shutdown    Stop the vehicle and wait until it has stopped\n"
@@ -36,7 +40,9 @@ constexpr std::string_view usage =
     "\n"
     "Options:\n"
     "  --interface <name>   CAN interface to use (default: vcan0)\n"
-    "  --duration <time>    boot only: stop after this long, such as 500ms or 30s\n"
+    "  --duration <time>    boot and trace: stop after this long, such as 500ms or 30s\n"
+    "  --record <file>      boot only: write every frame to a new file, in the format of candump -l\n"
+    "  --from <recording>   trace only: read such a file instead of the bus\n"
     "  --fault <fault>      boot only, repeatable: inject a fault at a time after the start:\n"
     "                         crash:<ecu>@<time>              kill the ECU process\n"
     "                         mute:<ecu>@<time>               discard every frame it sends\n"
@@ -64,10 +70,14 @@ bool load_file(std::string_view path, BootOptions& options, std::ostream& err) {
   }
 }
 
-/// Applies `--interface`, `--fault` or `--duration`. Returns false if the value is invalid.
+/// Applies an option of `boot`, `status` or `trace`. Returns false if the value is invalid.
 bool apply_option(std::string_view option, std::string_view value, BootOptions& options) {
   if (option == "--interface") {
     options.interface = value;
+    return true;
+  }
+  if (option == "--record" || option == "--from") {
+    options.recording = value;
     return true;
   }
   if (option == "--duration") {
@@ -82,7 +92,13 @@ bool apply_option(std::string_view option, std::string_view value, BootOptions& 
 }
 
 int run_command(std::string_view command, const BootOptions& options, std::ostream& out, std::ostream& err) {
+  if (command == "trace" && !options.recording.empty()) {
+    return trace_recording(options, out, err);
+  }
 #ifdef __linux__
+  if (command == "trace") {
+    return trace_bus(options, out, err);
+  }
   return command == "boot" ? boot(options, err) : status(options, out);
 #else
   static_cast<void>(options);
@@ -92,9 +108,53 @@ int run_command(std::string_view command, const BootOptions& options, std::ostre
 #endif
 }
 
-/// For `boot` and `status`.
+/// For `boot`, `status` and `trace`.
 bool is_option_of(std::string_view command, std::string_view option) {
-  return option == "--interface" || (command == "boot" && (option == "--duration" || option == "--fault"));
+  if (option == "--duration") {
+    return command != "status";
+  }
+  if (option == "--fault" || option == "--record") {
+    return command == "boot";
+  }
+  return option == "--interface" || (option == "--from" && command == "trace");
+}
+
+/// Reads the file and options of `boot`, `status` or `trace`. Returns the exit status if they are not valid.
+std::optional<int> parse_options(std::span<const std::string_view> args, BootOptions& options,
+                                 std::ostream& err) {
+  const auto command = args.front();
+  auto rest = args.subspan(1);
+  if (!rest.empty() && !rest.front().starts_with('-')) {
+    if (!load_file(rest.front(), options, err)) {
+      return exit_usage_error;
+    }
+    rest = rest.subspan(1);
+  }
+  if (command == "trace") {
+    // The file describes a run with `boot`. A trace only needs to know the vehicle and where to find it.
+    options.duration.reset();
+    options.faults.clear();
+  }
+  for (const auto given = rest; !rest.empty(); rest = rest.subspan(2)) {
+    const auto option = rest.front();
+    if (!is_option_of(command, option)) {
+      return usage_error(err, "unknown option: ", option);
+    }
+    if (rest.size() < 2 || rest[1].empty()) {
+      return usage_error(err, "missing value for ", option);
+    }
+    if (option == "--from" && given.size() > 2) {
+      return usage_error(err, "cannot be combined with other options: ", option);
+    }
+    const auto value = rest[1];
+    if (!apply_option(option, value, options)) {
+      return usage_error(err, option == "--fault" ? "invalid fault: " : "invalid duration: ", value);
+    }
+  }
+  if (const auto conflict = find_conflict(options)) {
+    return usage_error(err, "invalid faults: ", *conflict);
+  }
+  return std::nullopt;
 }
 
 /// The number of arguments after `inspect`, `fault` or `shutdown`, or nullopt for any other command.
@@ -162,33 +222,12 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
   if (const auto count = control_argument_count(command)) {
     return run_control_command(args, *count, out, err);
   }
-  if (command != "boot" && command != "status") {
+  if (command != "boot" && command != "status" && command != "trace") {
     return usage_error(err, "unknown command: ", command);
   }
-
   BootOptions options;
-  auto rest = args.subspan(1);
-  if (!rest.empty() && !rest.front().starts_with('-')) {
-    if (!load_file(rest.front(), options, err)) {
-      return exit_usage_error;
-    }
-    rest = rest.subspan(1);
-  }
-  for (; !rest.empty(); rest = rest.subspan(2)) {
-    const auto option = rest.front();
-    if (!is_option_of(command, option)) {
-      return usage_error(err, "unknown option: ", option);
-    }
-    if (rest.size() < 2 || rest[1].empty()) {
-      return usage_error(err, "missing value for ", option);
-    }
-    const auto value = rest[1];
-    if (!apply_option(option, value, options)) {
-      return usage_error(err, option == "--fault" ? "invalid fault: " : "invalid duration: ", value);
-    }
-  }
-  if (const auto conflict = find_conflict(options)) {
-    return usage_error(err, "invalid faults: ", *conflict);
+  if (const auto error = parse_options(args, options, err)) {
+    return *error;
   }
   return run_command(command, options, out, err);
 }

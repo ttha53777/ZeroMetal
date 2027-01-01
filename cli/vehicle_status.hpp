@@ -3,7 +3,6 @@
 #include <iosfwd>
 #include <map>
 #include <optional>
-#include <string>
 
 #include "vehicle_config.hpp"
 #include "zerometal/can_frame.hpp"
@@ -28,8 +27,6 @@ class VehicleStatus {
   void print(std::ostream& out, TimePoint now) const;
 
  private:
-  [[nodiscard]] std::string name_of(EcuId id) const;
-
   struct LastHeartbeat {
     EcuState state;
     TimePoint time;
