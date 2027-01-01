@@ -13,6 +13,11 @@ Controllers share nothing except the network. The runtime never passes health in
 safety ECU: the safety ECU learns of a failure the same way it would on a real bus, by not hearing
 from a peer.
 
+No ECU outlives the runtime. A normal shutdown sends `SIGTERM`, then `SIGKILL` to ECUs that do not stop
+in time. If the runtime itself is killed, the kernel kills its ECUs (`PR_SET_PDEATHSIG`). ECUs run in
+their own process groups, so Ctrl-C reaches only the runtime, which then stops them. The runtime does
+not restart an ECU that ends.
+
 ## Components
 
 | Component     | Location             | Responsibility                                      | Status  |
@@ -23,7 +28,7 @@ from a peer.
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
-| Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Planned |
+| Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Library only; not used by the CLI |
 | Fault         | `src/fault`          | Scripted failures                                   | Planned |
 | Observability | `src/observability`  | Structured events, traces, timing, recording        | Planned |
 

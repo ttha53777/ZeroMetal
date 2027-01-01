@@ -44,3 +44,14 @@ target_link_libraries(
   PUBLIC zerometal::transport
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_ecu)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(zerometal_runtime runtime/child_process.cpp runtime/runtime.cpp)
+  add_library(zerometal::runtime ALIAS zerometal_runtime)
+
+  target_link_libraries(
+    zerometal_runtime
+    PUBLIC zerometal::core
+    PRIVATE zerometal_warnings)
+  zerometal_enable_static_analysis(zerometal_runtime)
+endif()

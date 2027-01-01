@@ -7,8 +7,8 @@ physical hardware. It is initially aimed at automotive electronic control units 
 
 **Status: early development.** Three virtual ECUs (braking, propulsion, safety) run as separate
 processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
-safe state. The ECUs are started by hand: there is no runtime, `boot` command or fault injection yet,
-and the braking and propulsion ECUs do not model an actuator. The [roadmap](docs/roadmap.md) describes what comes next.
+safe state. A runtime library starts, supervises and stops them, but no command uses it yet: outside
+the tests, the ECUs are started by hand. There is no fault injection, and the braking and propulsion ECUs do not model an actuator. The [roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem
 
@@ -36,8 +36,8 @@ flowchart TB
 
 Controllers are separate processes written against a small ECU SDK, and reach the network only
 through a transport interface (SocketCAN, or in-memory for unit tests). See
-[docs/architecture.md](docs/architecture.md). The runtime in this diagram is
-planned, and the CLI only reports its version.
+[docs/architecture.md](docs/architecture.md). The CLI does not use the
+runtime yet; it only reports its version.
 
 ## Build and test
 

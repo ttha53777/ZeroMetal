@@ -1,6 +1,6 @@
 # Roadmap
 
-Milestone 1 is in progress: items 1 to 4 of its work list are implemented. Nothing else below is.
+Milestone 1 is in progress: items 1 to 5 of its work list are implemented. Nothing else below is.
 
 ## Milestone 1: detect a lost controller
 
@@ -57,8 +57,8 @@ the elapsed time reaches it, and a late heartbeat does not undo it.
    and the timeout boundaries.
 3. SocketCAN transport with an RAII socket, and a `vcan` integration test.
 4. ECU SDK: periodic loop, heartbeat, clean shutdown on `SIGTERM`; then the three executables.
-5. Runtime: `posix_spawn`, reaping with `waitpid`, shutdown with escalation to `SIGKILL`, no
-   orphaned children if the runtime dies.
+5. Runtime: `fork` and `exec` (`posix_spawn` cannot request a parent-death signal), reaping with
+   `waitpid`, shutdown with escalation to `SIGKILL`, no orphaned children if the runtime dies.
 6. `boot` and `status`, then crash and mute faults.
 7. End-to-end test of the milestone outcome, run in CI on `vcan`.
 8. Measurements (below).

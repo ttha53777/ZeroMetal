@@ -12,14 +12,22 @@ zerometal_enable_static_analysis(zerometal_simulation_tests)
 gtest_discover_tests(zerometal_simulation_tests PROPERTIES LABELS integration)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(zerometal_runtime_tests runtime_test.cpp)
+  target_link_libraries(zerometal_runtime_tests PRIVATE zerometal::runtime zerometal_warnings GTest::gtest_main)
+  target_include_directories(zerometal_runtime_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
+  zerometal_enable_static_analysis(zerometal_runtime_tests)
+  gtest_discover_tests(zerometal_runtime_tests PROPERTIES LABELS integration)
+
   add_executable(zerometal_socketcan_tests ecu_process_test.cpp socketcan_transport_test.cpp)
-  target_link_libraries(zerometal_socketcan_tests PRIVATE zerometal::ecu zerometal_warnings GTest::gtest_main)
+  target_link_libraries(zerometal_socketcan_tests PRIVATE zerometal::ecu zerometal::runtime zerometal_warnings
+                                                          GTest::gtest_main)
   target_compile_definitions(
     zerometal_socketcan_tests
     PRIVATE ZEROMETAL_BRAKING_ECU="$<TARGET_FILE:zerometal-braking>"
             ZEROMETAL_PROPULSION_ECU="$<TARGET_FILE:zerometal-propulsion>"
             ZEROMETAL_SAFETY_ECU="$<TARGET_FILE:zerometal-safety>")
   add_dependencies(zerometal_socketcan_tests zerometal-braking zerometal-propulsion zerometal-safety)
+  target_include_directories(zerometal_socketcan_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
   zerometal_enable_static_analysis(zerometal_socketcan_tests)
 
   # The tests share one bus, so they must not run at the same time as each other.
