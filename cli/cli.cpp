@@ -21,6 +21,7 @@ constexpr std::string_view usage =
     "       zerometal status [<file>] [--interface <name>]\n"
     "       zerometal trace [<file>] [--interface <name>] [--duration <time>]\n"
     "       zerometal trace [<file>] --from <recording>\n"
+    "       zerometal replay <capture> [--program <path>]\n"
     "       zerometal inspect <ecu> [--interface <name>]\n"
     "       zerometal fault <ecu> <fault> [--interface <name>]\n"
     "       zerometal shutdown [--interface <name>]\n"
@@ -29,6 +30,7 @@ constexpr std::string_view usage =
     "  boot        Run the ECUs of a vehicle until Ctrl-C\n"
     "  status      Listen to the bus briefly and print the state of each ECU\n"
     "  trace       Print every frame on the bus, or in a recording (on any system), with its meaning\n"
+    "  replay      Run one ECU again on what it received in an earlier run, and compare what it sends\n"
     "  inspect     Print the process, missed deadlines, cycle times and faults of an ECU\n"
     "  fault       Inject a fault at once, such as crash or drop=30%\n"
     "  shutdown    Stop the vehicle and wait until it has stopped\n"
@@ -44,6 +46,9 @@ constexpr std::string_view usage =
     "  --record <file>      boot only: write every frame to a new file, in the format of candump -l\n"
     "  --events <file>      boot only: write faults, state changes, missed deadlines, cycle times and the\n"
     "                       start and end of each ECU to a new file, as one JSON object per line\n"
+    "  --capture <dir>      boot only: write all that each ECU receives and sends to a file in a new\n"
+    "                       directory, for replay\n"
+    "  --program <path>     replay only: run this instead of the program that made the capture\n"
     "  --from <recording>   trace only: read such a file instead of the bus\n"
     "  --fault <fault>      boot only, repeatable: inject a fault at a time after the start:\n"
     "                         crash:<ecu>@<time>              kill the ECU process\n"
@@ -86,6 +91,10 @@ bool apply_option(std::string_view option, std::string_view value, BootOptions& 
     options.events = value;
     return true;
   }
+  if (option == "--capture") {
+    options.captures = value;
+    return true;
+  }
   if (option == "--duration") {
     options.duration = parse_duration(value);
     return options.duration.has_value();
@@ -119,7 +128,7 @@ bool is_option_of(std::string_view command, std::string_view option) {
   if (option == "--duration") {
     return command != "status";
   }
-  if (option == "--fault" || option == "--record" || option == "--events") {
+  if (option == "--fault" || option == "--record" || option == "--events" || option == "--capture") {
     return command == "boot";
   }
   return option == "--interface" || (option == "--from" && command == "trace");
@@ -161,6 +170,30 @@ std::optional<int> parse_options(std::span<const std::string_view> args, BootOpt
     return usage_error(err, "invalid faults: ", *conflict);
   }
   return std::nullopt;
+}
+
+int run_replay(std::span<const std::string_view> args, std::ostream& err) {
+  const auto command = args.front();
+  const auto rest = args.subspan(1);
+  if (rest.empty() || rest.front().empty() || rest.front().starts_with('-')) {
+    return usage_error(err, "missing capture for ", command);
+  }
+  std::string program;
+  for (auto options = rest.subspan(1); !options.empty(); options = options.subspan(2)) {
+    if (options.front() != "--program") {
+      return usage_error(err, "unknown option: ", options.front());
+    }
+    if (options.size() < 2 || options[1].empty()) {
+      return usage_error(err, "missing value for ", options.front());
+    }
+    program = options[1];
+  }
+#ifdef __linux__
+  return replay({.capture = std::string{rest.front()}, .program = program}, err);
+#else
+  err << "zerometal: " << command << " is available on Linux only\n";
+  return exit_failure;
+#endif
 }
 
 /// The number of arguments after `inspect`, `fault` or `shutdown`, or nullopt for any other command.
@@ -227,6 +260,9 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
   }
   if (const auto count = control_argument_count(command)) {
     return run_control_command(args, *count, out, err);
+  }
+  if (command == "replay") {
+    return run_replay(args, err);
   }
   if (command != "boot" && command != "status" && command != "trace") {
     return usage_error(err, "unknown command: ", command);

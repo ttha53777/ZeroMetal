@@ -96,6 +96,9 @@ cd ~/build/debug/bin
 ./zerometal shutdown
 ```
 
+To repeat what one ECU did in a run, see [replay](architecture.md#replay). It needs no CAN interface, so a capture
+made elsewhere can also be replayed in Docker if the program is at the same path, or with `--program`.
+
 Each ECU can also be run on its own, for example `./zerometal-safety vcan0`. It then takes its place in the
 built-in vehicle; run it without arguments to see the options that change this.
 

@@ -26,6 +26,7 @@ struct BootOptions {
   std::vector<EcuFault> faults;
   std::string recording;  ///< The file that `boot` writes or `trace` reads, or empty.
   std::string events;     ///< The file to which `boot` writes events, or empty.
+  std::string captures;   ///< The directory in which every ECU writes its capture, or empty.
 };
 
 /// Parses a fault as described for parse_fault(), with `:<ecu>` after its kind, such as

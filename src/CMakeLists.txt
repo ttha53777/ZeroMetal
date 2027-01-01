@@ -55,7 +55,8 @@ target_link_libraries(
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_observability)
 
-add_library(zerometal_ecu ecu/ecu.cpp ecu/ecu_report.cpp ecu/periodic_schedule.cpp ecu/protocol.cpp)
+add_library(zerometal_ecu ecu/capture.cpp ecu/ecu.cpp ecu/ecu_report.cpp ecu/periodic_schedule.cpp ecu/protocol.cpp
+                          ecu/replay.cpp)
 add_library(zerometal::ecu ALIAS zerometal_ecu)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

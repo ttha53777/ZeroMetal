@@ -57,7 +57,18 @@ std::optional<LogTime> parse_time(std::string_view text) {
   return LogTime{std::chrono::microseconds{*seconds * microseconds_per_second + *fraction}};
 }
 
-/// Parses `<identifier>#<data>`.
+}  // namespace
+
+std::string format_frame(const CanFrame& frame) {
+  std::string text;
+  append_hex(text, frame.id(), id_digits);
+  text += '#';
+  for (const auto byte : frame.data()) {
+    append_hex(text, std::to_integer<std::uint32_t>(byte), 2);
+  }
+  return text;
+}
+
 std::optional<CanFrame> parse_frame(std::string_view text) {
   // Extended identifiers have eight digits; remote frames have an `R` and CAN FD frames a second `#` here.
   if (text.size() <= id_digits || text[id_digits] != '#') {
@@ -79,20 +90,12 @@ std::optional<CanFrame> parse_frame(std::string_view text) {
   return CanFrame::create(*id, std::span{data}.first(hex.size() / 2));
 }
 
-}  // namespace
-
 std::string format_log_line(const TimedFrame& entry, std::string_view interface) {
   const auto time = entry.time.time_since_epoch().count();
   std::string line = "(";
   line += pad(std::to_string(time / microseconds_per_second), 10);
   line += "." + pad(std::to_string(time % microseconds_per_second), fraction_digits) + ") ";
-  line.append(interface).append(" ");
-  append_hex(line, entry.frame.id(), id_digits);
-  line += '#';
-  for (const auto byte : entry.frame.data()) {
-    append_hex(line, std::to_integer<std::uint32_t>(byte), 2);
-  }
-  return line;
+  return line.append(interface).append(" ").append(format_frame(entry.frame));
 }
 
 std::optional<TimedFrame> parse_log_line(std::string_view line) {

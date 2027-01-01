@@ -59,6 +59,8 @@ does not use them must:
   `--monitor` per ECU it is to watch, and `--fault` for each fault other than a crash;
 - accept `--control-fd` with the number of a socket, which it may ignore. `zerometal fault` and the missed
   deadlines in `zerometal inspect` then do not work for it;
+- accept `--capture` with a file, if `boot` is given that option. It may ignore it, but then
+  [replay](architecture.md#replay) does not work for it;
 - send a heartbeat with its `id` more often than the heartbeat timeout, in the format given in the
   [roadmap](roadmap.md#protocol-and-timing);
 - exit with status 0 on `SIGTERM`. It is killed if it has not ended after one second.

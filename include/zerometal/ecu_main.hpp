@@ -40,9 +40,13 @@ using ControllerFactory =
 /// be repeated and takes the form accepted by parse_fault(), except a crash; the controller is not told.
 /// `--control-fd <fd>` names a socket for messages, see message_socket.hpp: `fault <fault>` injects a fault
 /// at once. The ECU sends an EcuReport when it enters a state, when a fault takes effect, soon after it has
-/// missed deadlines, and about twice a second with these and the timing of its cycles. Runs until SIGTERM or
+/// missed deadlines, and about twice a second with these and the timing of its cycles.
+/// `--capture <file>` writes a capture to a new file, see capture.hpp. Runs until SIGTERM or
 /// SIGINT, which take effect after the current cycle. Returns the exit status: 0 after a signal, 1 on a
 /// runtime error, 2 on wrong usage. Timing is best effort; missed deadlines are counted and reported on exit.
+///
+/// With `--replay <file>` as the only arguments, replays a capture instead, see replay.hpp, and needs no
+/// interface. Returns 0 if the controller did the same as in the capture, and otherwise 1.
 [[nodiscard]] int ecu_main(int argc, char** argv, const EcuOptions& defaults,
                            const ControllerFactory& make_controller);
 

@@ -56,6 +56,10 @@ std::vector<std::string> arguments_for(const EcuConfig& ecu, const BootOptions& 
       arguments.insert(arguments.end(), {"--monitor", to_text(peer.id)});
     }
   }
+  if (!options.captures.empty()) {
+    const auto file = std::filesystem::path{options.captures} / (ecu.name + ".capture");
+    arguments.insert(arguments.end(), {"--capture", file.string()});
+  }
   for (const auto& [target, fault] : options.faults) {
     if (target == ecu.name && fault.kind != FaultKind::crash) {
       arguments.insert(arguments.end(), {"--fault", format_fault(fault)});

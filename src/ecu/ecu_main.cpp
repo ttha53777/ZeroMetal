@@ -6,15 +6,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <optional>
 #include <span>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "zerometal/can_log.hpp"
+#include "zerometal/capture.hpp"
 #include "zerometal/duration.hpp"
 #include "zerometal/duration_histogram.hpp"
 #include "zerometal/ecu.hpp"
@@ -25,6 +32,7 @@
 #include "zerometal/message_socket.hpp"
 #include "zerometal/periodic_schedule.hpp"
 #include "zerometal/protocol.hpp"
+#include "zerometal/replay.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
 namespace zerometal {
@@ -49,6 +57,7 @@ struct Arguments {
   std::string interface;
   EcuOptions options;
   std::optional<int> control_fd;
+  std::string capture;        ///< The file to write, or empty.
   std::vector<Fault> faults;  ///< In the order in which they are to be injected.
 };
 
@@ -97,6 +106,10 @@ bool apply(std::string_view option, std::string_view value, Arguments& result) {
     result.control_fd = parse_number<int>(value);
     return result.control_fd.has_value();
   }
+  if (option == "--capture") {
+    result.capture = value;
+    return !value.empty();
+  }
   const auto fault = parse_fault(value);
   if (option != "--fault" || !fault || fault->kind == FaultKind::crash) {
     return false;
@@ -105,13 +118,15 @@ bool apply(std::string_view option, std::string_view value, Arguments& result) {
   return true;
 }
 
-std::optional<Arguments> parse(std::span<char* const> arguments, const EcuOptions& defaults) {
-  if (arguments.size() < 2 || arguments.size() % 2 != 0) {
+/// Parses the interface and the options that follow it.
+std::optional<Arguments> parse(std::span<const std::string> arguments, const EcuOptions& defaults) {
+  if (arguments.size() % 2 == 0) {
     return std::nullopt;
   }
-  Arguments result{.interface = arguments[1], .options = defaults, .control_fd = {}, .faults = {}};
+  Arguments result{
+      .interface = arguments[0], .options = defaults, .control_fd = {}, .capture = {}, .faults = {}};
   std::vector<EcuId> monitored;
-  for (auto rest = arguments.subspan(2); !rest.empty(); rest = rest.subspan(2)) {
+  for (auto rest = arguments.subspan(1); !rest.empty(); rest = rest.subspan(2)) {
     const std::string_view option{rest[0]};
     if (option != "--monitor") {
       if (!apply(option, rest[1], result)) {
@@ -266,16 +281,126 @@ class FaultInjector {
   Duration overrun_per_cycle_{};
 };
 
-void run(const Arguments& arguments, const ControllerFactory& make_controller) {
+/// The program and those of its arguments that matter for a replay. Faults act between the controller and the
+/// network, so their effect on the controller is part of what is captured.
+CaptureHeader describe_run(const std::string& program, std::span<const std::string> arguments,
+                           TimePoint start) {
+  CaptureHeader header{
+      .program = std::filesystem::absolute(program).string(), .arguments = {arguments[0]}, .start = start};
+  for (auto rest = arguments.subspan(1); !rest.empty(); rest = rest.subspan(2)) {
+    if (rest[0] != "--control-fd" && rest[0] != "--capture" && rest[0] != "--fault") {
+      header.arguments.insert(header.arguments.end(), {rest[0], rest[1]});
+    }
+  }
+  return header;
+}
+
+/// The file with the capture of a run, if one was requested. A problem with it ends the capture but not the
+/// run.
+class Capture {
+ public:
+  /// Throws if a requested capture cannot be started.
+  Capture(const Arguments& arguments, Transport& transport)
+      : name_{arguments.options.name}, path_{arguments.capture}, transport_{&transport} {
+    if (path_.empty()) {
+      return;
+    }
+    if (std::filesystem::exists(path_)) {
+      throw std::runtime_error{path_ + " already exists"};
+    }
+    file_.open(path_);
+    if (!file_) {
+      throw std::runtime_error{"cannot create " + path_};
+    }
+  }
+
+  void start(const CaptureHeader& header) {
+    if (!path_.empty()) {
+      capturing_.emplace(*transport_, file_, header);
+    }
+  }
+
+  /// What the controller is to use.
+  [[nodiscard]] Transport& transport() { return capturing_ ? *capturing_ : *transport_; }
+
+  void begin_cycle(TimePoint now) {
+    if (capturing_) {
+      capturing_->begin_cycle(now);
+    }
+  }
+
+  void end_cycle() {
+    if (!capturing_) {
+      return;
+    }
+    capturing_->end_cycle();
+    if (!file_ && !failed_) {
+      failed_ = true;
+      log(name_, "the capture has ended early: cannot write to " + path_);
+    }
+  }
+
+  [[nodiscard]] bool failed() const noexcept { return failed_; }
+
+ private:
+  std::string name_;
+  std::string path_;
+  Transport* transport_;
+  std::ofstream file_;
+  std::optional<CapturingTransport> capturing_;
+  bool failed_ = false;
+};
+
+std::string format_seconds(Duration time) {
+  constexpr int decimals = 6;
+  std::ostringstream text;
+  text << std::fixed << std::setprecision(decimals) << std::chrono::duration<double>{time}.count();
+  return text.str();
+}
+
+/// Implements `--replay`. Returns the exit status.
+int replay_capture(const std::string& path, const EcuOptions& defaults,
+                   const ControllerFactory& make_controller) {
+  std::ifstream file{path};
+  CaptureReader capture{file};
+  const auto arguments = parse(capture.header().arguments, defaults);
+  if (!arguments) {
+    throw CaptureError{"the capture has arguments that this program does not accept"};
+  }
+  const auto& name = arguments->options.name;
+  const auto result =
+      replay(capture, arguments->options, make_controller, [&](Duration time, EcuState state) {
+        std::cout << std::setw(12) << format_seconds(time) << "  " << name << ' ' << to_string(state) << '\n';
+      });
+  if (const auto& difference = result.difference) {
+    const auto& captured = difference->captured;
+    std::cout << name << ": differs from the capture in cycle " << difference->cycle << ", "
+              << format_seconds(difference->time) << " s after the start\n  captured: "
+              << (captured ? std::string{to_string(captured->use)} + ' ' + format_frame(captured->frame)
+                           : "end of the cycle")
+              << "\n  replayed: "
+              << (difference->sent ? "sent " + format_frame(*difference->sent) : "end of the cycle") << '\n';
+    return 1;
+  }
+  std::cout << name << ": same as the capture in all " << result.cycles << " cycles, with " << result.received
+            << " frames received and " << result.sent << " sent\n";
+  return 0;
+}
+
+/// Returns false if a requested capture is not complete.
+bool run(const std::string& program, std::span<const std::string> command_line, const Arguments& arguments,
+         const ControllerFactory& make_controller) {
   const auto& options = arguments.options;
   SocketCanTransport bus{arguments.interface};
   // Seeded by ECU, so that a fault given to several ECUs does not hit the same frames of each.
   // A freeze spares heartbeats: it models an ECU that is alive but has old data.
   const auto heartbeat = encode(Heartbeat{.sender = options.id, .state = EcuState::starting, .sequence = 0});
   FaultyTransport transport{bus, static_cast<std::uint32_t>(options.id), heartbeat.id()};
+  Capture capture{arguments, transport};
   const auto start = monotonic_now();
+  capture.start(describe_run(program, command_line, start));
   const auto controller = make_controller(options, start);
-  Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};
+  Ecu ecu{options.id, *controller, capture.transport(), options.cycles_per_heartbeat};
   PeriodicSchedule schedule{start, options.control_period};
 
   Reporter reporter{arguments.control_fd};
@@ -292,7 +417,9 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
     reporter.missed_deadlines(schedule.missed_deadlines(), now);
     // If the network is congested, the next cycle tries again.
     static_cast<void>(transport.advance(now));
+    capture.begin_cycle(now);
     ecu.run_cycle(now);
+    capture.end_cycle();
     if (ecu.state() != reported_state) {
       reported_state = ecu.state();
       reporter.state(reported_state);
@@ -309,17 +436,30 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
   reporter.last_timing(start_delay, duration);
   log(options.name, "stopped, " + std::to_string(schedule.missed_deadlines()) + " missed deadlines, " +
                         std::to_string(transport.dropped_count()) + " dropped frames");
+  return !capture.failed();
 }
 
 }  // namespace
 
 int ecu_main(int argc, char** argv, const EcuOptions& defaults, const ControllerFactory& make_controller) {
-  const auto arguments = parse(std::span{argv, static_cast<std::size_t>(argc)}, defaults);
+  const std::span given{argv, static_cast<std::size_t>(argc)};
+  const std::vector<std::string> command_line(given.begin() + (given.empty() ? 0 : 1), given.end());
+  if (command_line.size() == 2 && command_line[0] == "--replay") {
+    try {
+      return replay_capture(command_line[1], defaults, make_controller);
+    } catch (const std::exception& error) {
+      log(defaults.name, error.what());
+      return 1;
+    }
+  }
+  const auto arguments = parse(command_line, defaults);
   if (!arguments) {
     std::cerr << "Usage: zerometal-" << defaults.name
               << " <can-interface> [--id <1-255>] [--name <name>] [--monitor <1-255>]...\n"
                  "       [--startup-timeout <time>] [--heartbeat-timeout <time>] [--fault <fault>]...\n"
-                 "       [--control-fd <fd>]\n";
+                 "       [--control-fd <fd>] [--capture <file>]\n"
+                 "       zerometal-"
+              << defaults.name << " --replay <file>\n";
     return 2;
   }
   const auto& name = arguments->options.name;
@@ -328,8 +468,7 @@ int ecu_main(int argc, char** argv, const EcuOptions& defaults, const Controller
     return 1;
   }
   try {
-    run(*arguments, make_controller);
-    return 0;
+    return run(given[0], command_line, *arguments, make_controller) ? 0 : 1;
   } catch (const std::exception& error) {
     log(name, error.what());
     return 1;

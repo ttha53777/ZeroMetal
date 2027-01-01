@@ -10,7 +10,8 @@ deterministically.
 ## Decision
 
 All time comes from an injected clock. Deterministic execution and replay use one process, a
-simulated clock and the in-memory transport. Live multi-process runs use the monotonic clock and
+simulated clock and the in-memory transport; a replay of one ECU takes times and frames from a
+capture instead. Live multi-process runs use the monotonic clock and
 are measured with tolerances.
 
 ## Consequences

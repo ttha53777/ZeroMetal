@@ -443,6 +443,37 @@ TEST_F(CustomProgramTest, TakesPartInTheVehicle) {
   EXPECT_EQ(wait_for_exit(boot), success);
 }
 
+TEST_F(CustomProgramTest, EveryCaptureReplaysTheSame) {
+  const std::filesystem::path directory = ::testing::TempDir() + "zerometal_captures_" + interface();
+  std::filesystem::remove_all(directory);
+  // Faults that act on what an ECU sends, on when its cycles run, and on its process.
+  write_config_with(ZEROMETAL_SPEED_SENSOR,
+                    R"("freeze:sensor@400ms", "overrun:front@200ms=12ms", "drop:cruise@300ms=10%")");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path(), "--capture", directory.string()}};
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{23}, EcuState::safe_state); }));
+  ASSERT_EQ(control({"fault", "sensor", "crash"}).status, cli::exit_success);
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId{21}, EcuState::safe_state); }));
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+
+  const auto capture = [&](const std::string& ecu) { return (directory / (ecu + ".capture")).string(); };
+  for (const std::string ecu : {"monitor", "front", "cruise", "sensor"}) {
+    ChildProcess replay{ZEROMETAL_CLI, {"replay", capture(ecu)}};
+    EXPECT_EQ(wait_for_exit(replay), success) << ecu;
+  }
+  // Another controller does something else, as this one never requests a safe state.
+  ChildProcess other{ZEROMETAL_CLI, {"replay", capture("monitor"), "--program", ZEROMETAL_BRAKING_ECU}};
+  EXPECT_EQ(wait_for_exit(other), failure);
+  ChildProcess missing{ZEROMETAL_CLI, {"replay", capture("steering")}};
+  EXPECT_EQ(wait_for_exit(missing), failure);
+
+  // A second run does not overwrite the first.
+  ChildProcess again{ZEROMETAL_CLI, {"boot", path(), "--capture", directory.string()}};
+  EXPECT_EQ(wait_for_exit(again), failure);
+  std::filesystem::remove_all(directory);
+}
+
 TEST_F(CustomProgramTest, WatchesTheSafetyEcu) {
   write_config_with(ZEROMETAL_SPEED_SENSOR, R"("crash:monitor@500ms")");
   ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};

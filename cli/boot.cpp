@@ -1,5 +1,6 @@
 #include <chrono>
 #include <exception>
+#include <filesystem>
 #include <optional>
 #include <ostream>
 #include <stdexcept>
@@ -143,6 +144,9 @@ int boot(const BootOptions& options, std::ostream& err) {
 
   handle_stop_signals();
   RunFiles files{options, err};
+  if (!options.captures.empty() && !std::filesystem::create_directory(options.captures)) {
+    throw std::runtime_error{options.captures + " already exists"};
+  }
   std::optional<ControlServer> server;
   start_control_server(server, options.interface, err);
   Supervisor vehicle{options, err};

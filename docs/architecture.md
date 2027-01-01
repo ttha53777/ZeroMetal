@@ -24,7 +24,7 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot`, recording and tracing, event log |
+| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot`, recording and tracing, event log, replay |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
@@ -197,6 +197,60 @@ Percentiles come from a histogram of fixed size, so that an ECU can run for any 
 are up to 1/16 too high, never too low; the maximum is exact. An ECU reports about twice a second, so the numbers for one
 that was killed can lack its last half second. They describe this machine, not an ECU on real hardware.
 
+## Replay
+
+`zerometal boot --capture <directory>` lets every ECU write down what it receives, when its cycles run and what it sends,
+each to `<name>.capture` in a new directory. `zerometal replay <capture>` then runs the same controller again on exactly
+that input, without a network and without waiting:
+
+```
+$ zerometal replay run/propulsion.capture
+    0.020271  propulsion operational
+    2.070708  propulsion safe state
+propulsion: same as the capture in all 501 cycles, with 894 frames received and 251 sent
+```
+
+The controller is given the recorded times, to the nanosecond, and the frames in the cycles in which it read them. A
+controller that follows the rules of the SDK, and so takes the time only from its arguments, therefore sends exactly the
+same frames each time. `replay` compares every one. It stops at the first difference, shows it, and exits with
+status 1. This is useful to:
+
+- repeat a failure that depended on the timing of one run, also in a debugger:
+  `gdb --args zerometal-braking --replay run/braking.capture`;
+- check whether a changed controller still does the same: rebuild it, or name another build with `--program <path>`;
+- find out that a controller depends on something else, such as a clock or random numbers.
+
+If a controller crashes, the input of its last cycle is in the capture, and the replay crashes too.
+
+One ECU is replayed at a time. The others do not react to what it does differently, so nothing after the first
+difference would be meaningful. To see how the vehicle behaves with a changed controller, run it with `boot`.
+
+Faults are not repeated, because they are not part of the controller: they act on its frames after these are captured.
+What they did to the other ECUs is in the captures of those, and a slow cycle is in the recorded times.
+
+A file made with `--record` cannot be replayed. It says when frames were on the bus, but not in which cycle an ECU
+read them or when that cycle ran.
+
+A capture is a text file, with frames written as in a recording and times in nanoseconds of the monotonic clock:
+
+```
+zerometal-capture 1
+program /opt/zerometal/bin/zerometal-braking
+argument vcan0
+argument --id
+argument 2
+start 2071000000
+cycle 2071004125
+received 101#0000
+sent 102#0000
+end
+```
+
+`refused` in place of `sent` marks a frame that the network did not accept. `replay` runs the program named in the
+capture with your permissions, so use only captures that you trust. Writing a capture takes time in the control cycle,
+a few system calls each; leave it out when measuring. An existing directory is never overwritten. If writing
+fails, the ECU continues without the capture and exits with status 1. ECUs that do not use the SDK have no capture.
+
 ## Transport
 
 The interface carries classic CAN frames (11-bit identifier, up to 8 bytes) with a bounded receive
@@ -311,8 +365,8 @@ sleeps, which avoids cumulative drift.
 
 Determinism is only available in one configuration: controller logic in a single process, driven by
 a simulated clock over the in-memory transport. Multi-process runs on Linux are subject to
-scheduler variation, so they are tested with tolerances and measured, not assumed to repeat. Replay
-feeds a recorded event sequence into the deterministic configuration.
+scheduler variation, so they are tested with tolerances and measured, not assumed to repeat. [Replay](#replay)
+feeds what one ECU received in such a run into the deterministic configuration.
 
 ## Safety supervision
 

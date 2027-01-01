@@ -3,6 +3,7 @@ add_executable(
   boot_options_test.cpp
   can_frame_test.cpp
   can_log_test.cpp
+  capture_test.cpp
   cli_test.cpp
   config_file_test.cpp
   duration_histogram_test.cpp
@@ -17,6 +18,7 @@ add_executable(
   output_file_test.cpp
   periodic_schedule_test.cpp
   protocol_test.cpp
+  replay_test.cpp
   safety_state_machine_test.cpp
   simulated_clock_test.cpp
   summary_test.cpp

@@ -1,7 +1,6 @@
 # Roadmap
 
-Milestones 1 and 2 are implemented. Of milestone 3, everything but deterministic
-replay is implemented.
+Milestones 1 to 3 are implemented.
 
 ## Milestone 1: detect a lost controller
 
@@ -100,6 +99,5 @@ violations, as the fault `overrun`; stale values (see [architecture](architectur
 
 Done: recording and tracing of frames (see [architecture](architecture.md#recording-and-tracing)); structured
 event log (see [architecture](architecture.md#event-log)); execution timing (see
-[architecture](architecture.md#execution-timing)).
-
-To do: deterministic replay.
+[architecture](architecture.md#execution-timing)); deterministic replay
+of one ECU at a time (see [architecture](architecture.md#replay)).

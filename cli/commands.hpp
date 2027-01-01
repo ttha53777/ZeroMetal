@@ -23,6 +23,15 @@ struct ControlCommand {
 /// exit_failure if the request fails. Available on Linux only.
 [[nodiscard]] int control(const ControlCommand& command, std::ostream& out, std::ostream& err);
 
+struct ReplayCommand {
+  std::string capture;
+  std::string program;  ///< Replaces the program named in the capture, unless empty.
+};
+
+/// Runs the program of an ECU on a capture, without a network, and prints to the standard output whether it
+/// did the same. Returns exit_success only if it did. Available on Linux only.
+[[nodiscard]] int replay(const ReplayCommand& command, std::ostream& err);
+
 /// Listens to the bus briefly, without sending, and prints what was heard. Returns exit_success only if
 /// the whole vehicle is operational. Uses only the interface and the vehicle of the options. Available on
 /// Linux only.
