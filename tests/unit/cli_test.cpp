@@ -76,6 +76,8 @@ TEST(Cli, RejectsInvalidCommandLines) {
       {{"status", "--duration", "1s"}, "unknown option: --duration"},
       {{"status", "--record", "a.log"}, "unknown option: --record"},
       {{"boot", "--from", "a.log"}, "unknown option: --from"},
+      {{"trace", "--events", "a.jsonl"}, "unknown option: --events"},
+      {{"boot", "--events"}, "missing value for --events"},
       {{"boot", "--record"}, "missing value for --record"},
       {{"trace", "--fault", "mute:braking@1s"}, "unknown option: --fault"},
       {{"trace", "--from", "a.log", "--duration", "1s"}, "cannot be combined with other options: --from"},

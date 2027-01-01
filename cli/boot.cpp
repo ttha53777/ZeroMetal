@@ -5,11 +5,13 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "cli.hpp"
 #include "commands.hpp"
 #include "control_socket.hpp"
+#include "event_log.hpp"
 #include "recorder.hpp"
 #include "stop_signal.hpp"
 #include "supervisor.hpp"
@@ -77,41 +79,54 @@ void handle(const ControlRequest& request, Supervisor& vehicle, Duration now) {
   problem ? request.fail(*problem) : request.succeed("");
 }
 
-/// The recording of a run, if one was requested. A problem with it ends the recording but not the run.
-class Recording {
+/// The files that a run writes if they were requested. A problem with one ends that file but not the run.
+class RunFiles {
  public:
-  /// Throws if a requested recording cannot be started.
-  Recording(const BootOptions& options, std::ostream& err) : err_{&err} {
+  /// Throws if a requested file cannot be started.
+  RunFiles(const BootOptions& options, std::ostream& err) : err_{&err} {
     if (!options.recording.empty()) {
       recorder_.emplace(options.interface, options.recording);
     }
-  }
-
-  void update() {
-    if (!recorder_) {
-      return;
-    }
-    try {
-      recorder_->update();
-    } catch (const std::runtime_error& error) {
-      log(*err_, std::string{"the recording has ended early: "} + error.what());
-      recorder_.reset();
-      failed_ = true;
+    if (!options.events.empty()) {
+      event_log_.emplace(options.interface, options.events, options.vehicle);
     }
   }
 
-  /// Writes what is left. Returns false if the recording ended early.
-  bool finish() {
-    update();
+  void update(std::vector<Event> events) {
+    attempt(recorder_, "recording", [](Recorder& recorder) { recorder.update(); });
+    attempt(event_log_, "event log", [&](EventLog& log) { log.write(std::move(events)); });
+  }
+
+  /// Writes what is left. Returns false if a file ended early.
+  bool finish(std::vector<Event> events) {
+    update(std::move(events));
     if (recorder_) {
       log(*err_, recorder_->summary());
+    }
+    if (event_log_) {
+      log(*err_, event_log_->summary());
     }
     return !failed_;
   }
 
  private:
+  template <typename Writer, typename Action>
+  void attempt(std::optional<Writer>& writer, const std::string& name, Action action) {
+    if (!writer) {
+      return;
+    }
+    try {
+      action(*writer);
+    } catch (const std::runtime_error& error) {
+      log(*err_, "the " + name + " has ended early: " + error.what());
+      writer.reset();
+      failed_ = true;
+    }
+  }
+
   std::ostream* err_;
   std::optional<Recorder> recorder_;
+  std::optional<EventLog> event_log_;
   bool failed_ = false;
 };
 
@@ -127,7 +142,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   }
 
   handle_stop_signals();
-  Recording recording{options, err};
+  RunFiles files{options, err};
   std::optional<ControlServer> server;
   start_control_server(server, options.interface, err);
   Supervisor vehicle{options, err};
@@ -138,7 +153,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   while (!stop_requested() && shutdown_requests.empty() && vehicle.any_running()) {
     const Duration now = steady_clock::now() - start;
     vehicle.update(now);
-    recording.update();
+    files.update(vehicle.take_events());
     if (server) {
       for (auto& request : server->poll()) {
         if (request.text() == "shutdown") {
@@ -155,13 +170,13 @@ int boot(const BootOptions& options, std::ostream& err) {
   }
 
   const bool clean = vehicle.shutdown();
-  const bool recorded = recording.finish();
+  const bool written = files.finish(vehicle.take_events());
   // Gone before the reply, so that whoever asked can start another vehicle at once.
   server.reset();
   for (const auto& request : shutdown_requests) {
     request.succeed("");
   }
-  return clean && recorded ? exit_success : exit_failure;
+  return clean && written ? exit_success : exit_failure;
 }
 
 }  // namespace zerometal::cli

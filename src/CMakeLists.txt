@@ -54,8 +54,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 target_link_libraries(
   zerometal_ecu
-  PUBLIC zerometal::transport
-  PRIVATE zerometal::fault zerometal_warnings)
+  PUBLIC zerometal::fault zerometal::transport
+  PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_ecu)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

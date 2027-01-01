@@ -13,6 +13,7 @@ using namespace std::chrono_literals;
 using zerometal::Fault;
 using zerometal::FaultKind;
 using zerometal::format_fault;
+using zerometal::format_fault_without_time;
 using zerometal::parse_fault;
 using zerometal::parse_fault_without_time;
 
@@ -81,6 +82,11 @@ TEST(Fault, FormatIsInverseOfParse) {
     const auto fault = parse_fault(text);
     ASSERT_TRUE(fault.has_value()) << text;
     EXPECT_EQ(format_fault(*fault), text);
+  }
+  for (const std::string_view text : {"crash", "drop=30%", "malform=100%", "delay=50ms", "overrun=5ms"}) {
+    const auto fault = parse_fault_without_time(text);
+    ASSERT_TRUE(fault.has_value()) << text;
+    EXPECT_EQ(format_fault_without_time(*fault), text);
   }
 }
 

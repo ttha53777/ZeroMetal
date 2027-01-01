@@ -20,6 +20,7 @@
 #include "zerometal/ecu_report.hpp"
 #include "zerometal/fault.hpp"
 #include "zerometal/faulty_transport.hpp"
+#include "zerometal/log_time.hpp"
 #include "zerometal/message_socket.hpp"
 #include "zerometal/periodic_schedule.hpp"
 #include "zerometal/protocol.hpp"
@@ -148,14 +149,52 @@ void sleep_until(TimePoint time, FaultyTransport& transport) {
   std::this_thread::sleep_until(time);
 }
 
+/// Tells the runtime what happens in this ECU, if there is one to tell.
+class Reporter {
+ public:
+  explicit Reporter(std::optional<int> control_fd) : control_fd_{control_fd} {}
+
+  void state(EcuState state) { static_cast<void>(send(state)); }
+  void fault(const Fault& fault) { static_cast<void>(send(fault)); }
+
+  /// Called in every cycle. Sends the number at regular intervals, and earlier after a change.
+  void missed_deadlines(std::uint64_t total, TimePoint now) {
+    constexpr std::chrono::milliseconds interval{500};
+    constexpr std::chrono::milliseconds interval_after_change{100};
+    if (!sent_ || now - *sent_ >= (total == reported_ ? interval : interval_after_change)) {
+      sent_ = now;
+      last_missed_deadlines(total);
+    }
+  }
+
+  /// Sends the number at once.
+  void last_missed_deadlines(std::uint64_t total) {
+    // If it cannot be sent, the next one makes up for it.
+    if (send(MissedDeadlines{total})) {
+      reported_ = total;
+    }
+  }
+
+ private:
+  bool send(const decltype(EcuReport::content)& content) {
+    return control_fd_ &&
+           send_message(*control_fd_, format_report({.time = log_time_now(), .content = content}));
+  }
+
+  std::optional<int> control_fd_;
+  std::optional<TimePoint> sent_;  ///< When missed deadlines were last reported.
+  std::uint64_t reported_ = 0;
+};
+
 /// Applies faults to an ECU: those given at the start when they are due, and those received as messages.
 class FaultInjector {
  public:
-  FaultInjector(const Arguments& arguments, FaultyTransport& transport)
+  FaultInjector(const Arguments& arguments, FaultyTransport& transport, Reporter& reporter)
       : name_{arguments.options.name},
         control_fd_{arguments.control_fd},
         planned_{arguments.faults},
-        transport_{&transport} {}
+        transport_{&transport},
+        reporter_{&reporter} {}
 
   void update(Duration now) {
     while (next_ < planned_.size() && planned_[next_].time <= now) {
@@ -197,6 +236,7 @@ class FaultInjector {
     } else {
       transport_->inject(fault);
     }
+    reporter_->fault(fault);
     log(name_, "injected fault " + format_fault(fault));
   }
 
@@ -205,26 +245,8 @@ class FaultInjector {
   std::vector<Fault> planned_;
   std::size_t next_ = 0;
   FaultyTransport* transport_;
+  Reporter* reporter_;
   Duration overrun_per_cycle_{};
-};
-
-/// Sends the number of missed deadlines at regular intervals.
-class Reporter {
- public:
-  Reporter(std::optional<int> control_fd, TimePoint start) : control_fd_{control_fd}, due_{start} {}
-
-  void update(std::uint64_t missed_deadlines, TimePoint now) {
-    constexpr std::chrono::milliseconds interval{500};
-    if (control_fd_ && now >= due_) {
-      due_ = now + interval;
-      // If it cannot be sent, the next one makes up for it.
-      static_cast<void>(send_message(*control_fd_, format_report({.missed_deadlines = missed_deadlines})));
-    }
-  }
-
- private:
-  std::optional<int> control_fd_;
-  TimePoint due_;
 };
 
 void run(const Arguments& arguments, const ControllerFactory& make_controller) {
@@ -239,23 +261,26 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
   Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};
   PeriodicSchedule schedule{start, options.control_period};
 
-  FaultInjector faults{arguments, transport};
-  Reporter reporter{arguments.control_fd, start};
+  Reporter reporter{arguments.control_fd};
+  FaultInjector faults{arguments, transport, reporter};
   auto reported_state = ecu.state();
+  reporter.state(reported_state);
   while (stop_requested == 0) {
     const auto now = monotonic_now();
     faults.update(now - start);
-    reporter.update(schedule.missed_deadlines(), now);
+    reporter.missed_deadlines(schedule.missed_deadlines(), now);
     // If the network is congested, the next cycle tries again.
     static_cast<void>(transport.advance(now));
     ecu.run_cycle(now);
     if (ecu.state() != reported_state) {
       reported_state = ecu.state();
+      reporter.state(reported_state);
       log(options.name, to_string(reported_state));
     }
     overrun(faults.overrun_per_cycle());
     sleep_until(schedule.next(monotonic_now()), transport);
   }
+  reporter.last_missed_deadlines(schedule.missed_deadlines());
   log(options.name, "stopped, " + std::to_string(schedule.missed_deadlines()) + " missed deadlines, " +
                         std::to_string(transport.dropped_count()) + " dropped frames");
 }

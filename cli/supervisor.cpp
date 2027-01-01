@@ -11,6 +11,7 @@
 
 #include "vehicle.hpp"
 #include "zerometal/duration.hpp"
+#include "zerometal/ecu_report.hpp"
 
 namespace zerometal::cli {
 namespace {
@@ -94,7 +95,16 @@ Supervisor::Supervisor(const BootOptions& options, std::ostream& err)
         }
         return ecus;
       }()},
-      runtime_{processes(options)} {}
+      runtime_{processes(options)} {
+  events_.push_back({.time = start_, .ecu = {}, .content = RunStarted{options.interface}});
+  for (const auto& ecu : ecus_) {
+    events_.push_back({.time = start_,
+                       .ecu = ecu.config.name,
+                       .content = EcuStarted{.id = ecu.config.id,
+                                             .program = ecu.executable,
+                                             .process = runtime_.process_id(ecu.config.name)}});
+  }
+}
 
 std::vector<EcuProcessSpec> Supervisor::processes(const BootOptions& options) const {
   std::vector<EcuProcessSpec> result;
@@ -111,14 +121,10 @@ void Supervisor::update(Duration now) {
   for (const auto& exit : runtime_.poll()) {
     log(*err_, exit.name + (exit.status.signaled ? " was " : " ") + to_text(exit.status));
     record(exit);
+    clean_ = clean_ && crashed_on_purpose(*find(exit.name));
   }
   for (auto& ecu : ecus_) {
-    for (auto message = runtime_.receive(ecu.config.name); message;
-         message = runtime_.receive(ecu.config.name)) {
-      if (const auto report = parse_report(*message)) {
-        ecu.report = {.content = *report, .time = now};
-      }
-    }
+    receive_reports(ecu, now);
     const bool crash_due = std::ranges::any_of(
         ecu.faults, [&](const Fault& fault) { return fault.kind == FaultKind::crash && fault.time <= now; });
     if (crash_due && !ecu.crash_injected && !ecu.exit) {
@@ -148,7 +154,7 @@ std::optional<std::string> Supervisor::describe(std::string_view name, Duration 
   text << "\nMissed deadlines:  ";
   if (report) {
     const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - report->time);
-    text << report->content.missed_deadlines << ", reported " << age.count() << " ms ago";
+    text << report->missed_deadlines << ", reported " << age.count() << " ms ago";
   } else {
     text << "not reported";
   }
@@ -180,13 +186,21 @@ std::optional<std::string> Supervisor::inject(std::string_view name, Fault fault
 bool Supervisor::shutdown() {
   constexpr std::chrono::seconds grace_period{1};
   for (const auto& exit : runtime_.shutdown(grace_period)) {
-    if (exit.status != ExitStatus{.signaled = false, .value = 0}) {
+    const bool stopped_cleanly = exit.status == ExitStatus{.signaled = false, .value = 0};
+    if (!stopped_cleanly) {
       log(*err_, exit.name + (exit.status.signaled ? " was " : " ") + to_text(exit.status));
-      record(exit);
     }
+    record(exit);
+    clean_ = clean_ && (stopped_cleanly || crashed_on_purpose(*find(exit.name)));
   }
+  for (auto& ecu : ecus_) {
+    receive_reports(ecu, {});
+  }
+  events_.push_back({.time = log_time_now(), .ecu = {}, .content = RunEnded{clean_}});
   return clean_;
 }
+
+std::vector<Event> Supervisor::take_events() { return std::exchange(events_, {}); }
 
 Supervisor::Ecu* Supervisor::find(std::string_view name) {
   const auto ecu = std::ranges::find_if(ecus_, [&](const Ecu& entry) { return entry.config.name == name; });
@@ -195,14 +209,44 @@ Supervisor::Ecu* Supervisor::find(std::string_view name) {
 
 void Supervisor::crash(Ecu& ecu) {
   log(*err_, "injecting a crash of " + ecu.config.name);
+  events_.push_back({.time = log_time_now(),
+                     .ecu = ecu.config.name,
+                     .content = Fault{.kind = FaultKind::crash, .time = {}}});
   runtime_.signal(ecu.config.name, SIGKILL);
   ecu.crash_injected = true;
 }
 
 void Supervisor::record(const EcuExit& exit) {
-  auto& ecu = *find(exit.name);
-  ecu.exit = exit.status;
-  clean_ = clean_ && ecu.crash_injected && exit.status == ExitStatus{.signaled = true, .value = SIGKILL};
+  find(exit.name)->exit = exit.status;
+  events_.push_back({.time = log_time_now(), .ecu = exit.name, .content = exit.status});
+}
+
+bool Supervisor::crashed_on_purpose(const Ecu& ecu) {
+  return ecu.crash_injected && ecu.exit == ExitStatus{.signaled = true, .value = SIGKILL};
+}
+
+void Supervisor::receive_reports(Ecu& ecu, Duration now) {
+  const auto& name = ecu.config.name;
+  for (auto message = runtime_.receive(name); message; message = runtime_.receive(name)) {
+    const auto report = parse_report(*message);
+    if (!report) {
+      continue;
+    }
+    if (const auto* const state = std::get_if<EcuState>(&report->content)) {
+      events_.push_back({.time = report->time, .ecu = name, .content = *state});
+    } else if (const auto* const fault = std::get_if<Fault>(&report->content)) {
+      events_.push_back({.time = report->time, .ecu = name, .content = *fault});
+    } else if (const auto* const missed = std::get_if<MissedDeadlines>(&report->content)) {
+      const auto before = ecu.report ? ecu.report->missed_deadlines : 0;
+      if (missed->total > before) {
+        events_.push_back(
+            {.time = report->time,
+             .ecu = name,
+             .content = DeadlinesMissed{.count = missed->total - before, .total = missed->total}});
+      }
+      ecu.report = {.missed_deadlines = missed->total, .time = now};
+    }
+  }
 }
 
 }  // namespace zerometal::cli

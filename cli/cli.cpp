@@ -42,6 +42,8 @@ constexpr std::string_view usage =
     "  --interface <name>   CAN interface to use (default: vcan0)\n"
     "  --duration <time>    boot and trace: stop after this long, such as 500ms or 30s\n"
     "  --record <file>      boot only: write every frame to a new file, in the format of candump -l\n"
+    "  --events <file>      boot only: write faults, state changes, missed deadlines and the start and end\n"
+    "                       of each ECU to a new file, as one JSON object per line\n"
     "  --from <recording>   trace only: read such a file instead of the bus\n"
     "  --fault <fault>      boot only, repeatable: inject a fault at a time after the start:\n"
     "                         crash:<ecu>@<time>              kill the ECU process\n"
@@ -80,6 +82,10 @@ bool apply_option(std::string_view option, std::string_view value, BootOptions& 
     options.recording = value;
     return true;
   }
+  if (option == "--events") {
+    options.events = value;
+    return true;
+  }
   if (option == "--duration") {
     options.duration = parse_duration(value);
     return options.duration.has_value();
@@ -113,7 +119,7 @@ bool is_option_of(std::string_view command, std::string_view option) {
   if (option == "--duration") {
     return command != "status";
   }
-  if (option == "--fault" || option == "--record") {
+  if (option == "--fault" || option == "--record" || option == "--events") {
     return command == "boot";
   }
   return option == "--interface" || (option == "--from" && command == "trace");

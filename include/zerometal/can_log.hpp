@@ -1,16 +1,13 @@
 #pragma once
 
-#include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
 
 #include "zerometal/can_frame.hpp"
+#include "zerometal/log_time.hpp"
 
 namespace zerometal {
-
-/// A point in real time, as in the logs of can-utils. Not for control: the system clock can be set.
-using LogTime = std::chrono::time_point<std::chrono::system_clock, std::chrono::microseconds>;
 
 struct TimedFrame {
   LogTime time;

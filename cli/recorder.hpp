@@ -1,9 +1,9 @@
 #pragma once
 
 #include <cstdint>
-#include <fstream>
 #include <string>
 
+#include "output_file.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
 namespace zerometal::cli {
@@ -25,9 +25,8 @@ class Recorder {
 
  private:
   std::string interface_;
-  std::string path_;
   SocketCanTransport bus_;
-  std::ofstream file_;
+  OutputFile file_;
   std::uint64_t frames_ = 0;
 };
 

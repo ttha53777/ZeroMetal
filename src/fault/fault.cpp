@@ -37,6 +37,21 @@ std::optional<std::uint32_t> parse_percent(std::string_view text) {
   return percent;
 }
 
+std::string_view name_of(FaultKind kind) {
+  return std::ranges::find(kind_names, kind, &KindName::kind)->name;
+}
+
+/// The part from the equals sign on, or nothing for a fault without a value.
+std::string format_value(const Fault& fault) {
+  if (fault.kind == FaultKind::drop || fault.kind == FaultKind::malform) {
+    return "=" + std::to_string(fault.percent) + "%";
+  }
+  if (fault.kind == FaultKind::delay || fault.kind == FaultKind::overrun) {
+    return "=" + format_duration(fault.delay);
+  }
+  return "";
+}
+
 }  // namespace
 
 std::optional<Fault> parse_fault(std::string_view text) {
@@ -76,14 +91,11 @@ std::optional<Fault> parse_fault_without_time(std::string_view text) {
 }
 
 std::string format_fault(const Fault& fault) {
-  std::string text{std::ranges::find(kind_names, fault.kind, &KindName::kind)->name};
-  text += "@" + format_duration(fault.time);
-  if (fault.kind == FaultKind::drop || fault.kind == FaultKind::malform) {
-    text += "=" + std::to_string(fault.percent) + "%";
-  } else if (fault.kind == FaultKind::delay || fault.kind == FaultKind::overrun) {
-    text += "=" + format_duration(fault.delay);
-  }
-  return text;
+  return std::string{name_of(fault.kind)} + "@" + format_duration(fault.time) + format_value(fault);
+}
+
+std::string format_fault_without_time(const Fault& fault) {
+  return std::string{name_of(fault.kind)} + format_value(fault);
 }
 
 }  // namespace zerometal

@@ -25,8 +25,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
   add_executable(zerometal_socketcan_tests cli_process_test.cpp ecu_process_test.cpp
                                            milestone_test.cpp socketcan_transport_test.cpp)
-  target_link_libraries(zerometal_socketcan_tests PRIVATE zerometal_cli_lib zerometal::ecu zerometal::runtime
-                                                          zerometal_warnings GTest::gtest_main)
+  target_link_libraries(
+    zerometal_socketcan_tests PRIVATE zerometal_cli_lib zerometal::ecu zerometal::runtime zerometal_warnings
+                                      nlohmann_json::nlohmann_json GTest::gtest_main)
   target_compile_definitions(
     zerometal_socketcan_tests
     PRIVATE ZEROMETAL_BRAKING_ECU="$<TARGET_FILE:zerometal-braking>"

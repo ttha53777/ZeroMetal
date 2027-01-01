@@ -19,6 +19,7 @@
 
 #include "zerometal/can_frame.hpp"
 #include "zerometal/file_descriptor.hpp"
+#include "zerometal/log_time.hpp"
 
 namespace {
 
@@ -144,16 +145,13 @@ TEST_F(SocketCanTransportTest, IgnoresExtendedAndRemoteFrames) {
 }
 
 TEST_F(SocketCanTransportTest, ReportsWhenAFrameArrivedNotWhenItWasRead) {
-  const auto now = [] {
-    return std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::system_clock::now());
-  };
   SocketCanTransport sender{interface()};
   SocketCanTransport receiver{interface(), SocketCanTransport::Timestamps::on};
   EXPECT_EQ(receiver.receive_with_time(), std::nullopt);
 
-  const auto before = now();
+  const auto before = zerometal::log_time_now();
   ASSERT_TRUE(sender.send(make_frame(0x123)));
-  const auto after = now();
+  const auto after = zerometal::log_time_now();
   std::this_thread::sleep_for(50ms);
 
   const auto entry = receiver.receive_with_time();

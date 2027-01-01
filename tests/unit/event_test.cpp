@@ -1,0 +1,58 @@
+#include "event.hpp"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+
+namespace {
+
+using namespace std::chrono_literals;
+using namespace zerometal;
+using cli::format_event;
+
+constexpr LogTime time{1436509052249713us};
+
+TEST(FormatEvent, HasOneFormPerEvent) {
+  EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::RunStarted{"vcan0"}}),
+            R"({"time":1436509052.249713,"event":"run_started","interface":"vcan0"})");
+  EXPECT_EQ(
+      format_event({.time = time,
+                    .ecu = "braking",
+                    .content = cli::EcuStarted{.id = EcuId::braking, .program = "/bin/b", .process = 42}}),
+      R"({"time":1436509052.249713,"event":"ecu_started","ecu":"braking","id":2,"program":"/bin/b","process":42})");
+  EXPECT_EQ(format_event({.time = time, .ecu = "braking", .content = EcuState::safe_state}),
+            R"({"time":1436509052.249713,"event":"state_entered","ecu":"braking","state":"safe state"})");
+  EXPECT_EQ(format_event({.time = time,
+                          .ecu = "braking",
+                          .content = Fault{.kind = FaultKind::drop, .time = 2s, .percent = 30}}),
+            R"({"time":1436509052.249713,"event":"fault_injected","ecu":"braking","fault":"drop=30%"})");
+  EXPECT_EQ(
+      format_event({.time = time, .ecu = "braking", .content = cli::DeadlinesMissed{.count = 2, .total = 9}}),
+      R"({"time":1436509052.249713,"event":"deadlines_missed","ecu":"braking","count":2,"total":9})");
+  EXPECT_EQ(
+      format_event({.time = time,
+                    .ecu = "braking",
+                    .content = cli::SafeStateRequested{SafetyFaultKind::heartbeat_timeout}}),
+      R"({"time":1436509052.249713,"event":"safe_state_requested","ecu":"braking","cause":"heartbeat timeout"})");
+  EXPECT_EQ(
+      format_event({.time = time, .ecu = "braking", .content = ExitStatus{.signaled = true, .value = 9}}),
+      R"({"time":1436509052.249713,"event":"ecu_ended","ecu":"braking","signal":9})");
+  EXPECT_EQ(
+      format_event({.time = time, .ecu = "braking", .content = ExitStatus{.signaled = false, .value = 1}}),
+      R"({"time":1436509052.249713,"event":"ecu_ended","ecu":"braking","status":1})");
+  EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::RunEnded{false}}),
+            R"({"time":1436509052.249713,"event":"run_ended","clean":false})");
+}
+
+TEST(FormatEvent, WritesTheTimeWithSixDecimals) {
+  EXPECT_EQ(format_event({.time = LogTime{1436509052000040us}, .ecu = "", .content = cli::RunEnded{true}}),
+            R"({"time":1436509052.000040,"event":"run_ended","clean":true})");
+}
+
+TEST(FormatEvent, EscapesNames) {
+  EXPECT_EQ(format_event({.time = time, .ecu = "a\"\n\xFF", .content = EcuState::starting}),
+            "{\"time\":1436509052.249713,\"event\":\"state_entered\",\"ecu\":\"a\\\"\\n\xEF\xBF\xBD\","
+            "\"state\":\"starting\"}");
+}
+
+}  // namespace

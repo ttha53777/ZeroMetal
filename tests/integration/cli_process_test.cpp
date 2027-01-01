@@ -2,10 +2,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -18,6 +21,7 @@
 #include "cli.hpp"
 #include "zerometal/can_log.hpp"
 #include "zerometal/child_process.hpp"
+#include "zerometal/log_time.hpp"
 #include "zerometal/socketcan_transport.hpp"
 
 namespace {
@@ -181,17 +185,14 @@ TEST_F(CliProcessTest, InspectShowsDeadlinesThatNobodyElseNotices) {
 TEST_F(CliProcessTest, RecordsTheRun) {
   const std::string path = ::testing::TempDir() + "zerometal_recording_" + interface() + ".log";
   std::filesystem::remove(path);
-  const auto now = [] {
-    return std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::system_clock::now());
-  };
-  const LogTime before = now();
+  const LogTime before = log_time_now();
   ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface(), "--record", path}};
   ASSERT_TRUE(observe_all_operational());
   ASSERT_EQ(control({"fault", "braking", "crash"}).status, cli::exit_success);
   ASSERT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
   ASSERT_EQ(control({"shutdown"}).status, cli::exit_success);
   EXPECT_EQ(wait_for_exit(boot), success);
-  const LogTime after = now();
+  const LogTime after = log_time_now();
 
   std::set<EcuId> started;
   std::optional<SafeStateRequest> recorded_request;
@@ -217,6 +218,82 @@ TEST_F(CliProcessTest, RecordsTheRun) {
   EXPECT_EQ(wait_for_exit(again), failure);
   EXPECT_EQ(std::filesystem::file_size(path), size);
   std::filesystem::remove(path);
+}
+
+TEST_F(CliProcessTest, LogsEvents) {
+  const std::string path = ::testing::TempDir() + "zerometal_events_" + interface() + ".jsonl";
+  const std::string recording = path + ".log";
+  std::filesystem::remove(path);
+  std::filesystem::remove(recording);
+  ChildProcess boot{ZEROMETAL_CLI,
+                    {"boot", "--interface", interface(), "--events", path, "--record", recording}};
+  ASSERT_TRUE(observe_all_operational());
+  ASSERT_EQ(control({"fault", "propulsion", "overrun=12ms"}).status, cli::exit_success);
+  ASSERT_EQ(control({"fault", "braking", "crash"}).status, cli::exit_success);
+  ASSERT_TRUE(observe_until([&] { return in_state(EcuId::propulsion, EcuState::safe_state); }));
+  ASSERT_EQ(control({"shutdown"}).status, cli::exit_success);
+  EXPECT_EQ(wait_for_exit(boot), success);
+
+  std::vector<nlohmann::json> events;
+  std::ifstream file{path};
+  for (std::string line; std::getline(file, line);) {
+    events.push_back(nlohmann::json::parse(line));
+  }
+  // The position of the first event with these values.
+  const auto position = [&](const nlohmann::json& values) {
+    const auto found = std::ranges::find_if(events, [&](const nlohmann::json& event) {
+      return std::ranges::all_of(values.items(), [&](const auto& item) {
+        return event.contains(item.key()) && event.at(item.key()) == item.value();
+      });
+    });
+    EXPECT_NE(found, events.end()) << values;
+    return found - events.begin();
+  };
+  const auto started = position({{"event", "ecu_started"}, {"ecu", "braking"}, {"id", 2}});
+  const auto operational = position({{"ecu", "braking"}, {"state", "operational"}});
+  const auto crash = position({{"event", "fault_injected"}, {"ecu", "braking"}, {"fault", "crash"}});
+  const auto ended = position({{"event", "ecu_ended"}, {"ecu", "braking"}, {"signal", 9}});
+  const auto request =
+      position({{"event", "safe_state_requested"}, {"ecu", "braking"}, {"cause", "heartbeat timeout"}});
+  const auto safe_state = position({{"ecu", "propulsion"}, {"state", "safe state"}});
+  const auto stopped = position({{"event", "ecu_ended"}, {"ecu", "propulsion"}, {"status", 0}});
+  ASSERT_FALSE(::testing::Test::HasFailure());
+  EXPECT_EQ(position({{"event", "run_started"}, {"interface", interface()}}), 0);
+  EXPECT_LT(started, operational);
+  EXPECT_LT(operational, crash);
+  EXPECT_LT(crash, ended);
+  EXPECT_LT(crash, request);
+  EXPECT_LT(request, safe_state);
+  EXPECT_LT(safe_state, stopped);
+  EXPECT_EQ(position({{"event", "run_ended"}, {"clean", true}}), std::ssize(events) - 1);
+
+  // Each event counts the deadlines missed since the one before.
+  position({{"event", "fault_injected"}, {"ecu", "propulsion"}, {"fault", "overrun=12ms"}});
+  std::uint64_t missed = 0;
+  for (const auto& event : events) {
+    if (event.at("event") == "deadlines_missed" && event.at("ecu") == "propulsion") {
+      missed += event.at("count").get<std::uint64_t>();
+      EXPECT_EQ(event.at("total"), missed);
+    }
+  }
+  EXPECT_GT(missed, 0U);
+
+  // The times are on the same clock as those of a recording.
+  std::ifstream recorded{recording};
+  std::optional<LogTime> request_time;
+  for (std::string line; !request_time && std::getline(recorded, line);) {
+    const auto entry = parse_log_line(line);
+    if (entry && decode_safe_state_request(entry->frame)) {
+      request_time = entry->time;
+    }
+  }
+  ASSERT_TRUE(request_time.has_value());
+  const std::chrono::duration<double> logged{
+      events[static_cast<std::size_t>(request)].at("time").get<double>()};
+  EXPECT_EQ(std::chrono::round<std::chrono::microseconds>(logged), request_time->time_since_epoch());
+
+  std::filesystem::remove(path);
+  std::filesystem::remove(recording);
 }
 
 TEST_F(CliProcessTest, TracePrintsFramesAsTheyArrive) {

@@ -24,14 +24,14 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot`, recording and tracing |
+| CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot`, recording and tracing, event log |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
 | Fault         | `src/fault`          | Fault descriptions; transport decorator that injects communication faults | Implemented |
-| Observability | `src/observability`  | Structured events, execution timing | Planned; recording and tracing of frames are in `cli` and `src/transport` |
+| Observability | `src/observability`  | Execution timing | Planned; recording, tracing and the event log are in `cli`, `src/transport` and `src/ecu` |
 
 Directories are created when their first code lands.
 
@@ -93,10 +93,11 @@ tested. If the socket cannot be created, `boot` says so and runs without it. The
 killed is replaced by the next one.
 
 Between `boot` and each ECU there is another socket, which is the ECU's standard input. Faults travel one way,
-and about twice a second the ECU reports how many deadlines it has missed the other way. This is for the person
+and the other way the ECU reports what happens in it and how many deadlines it has missed, the latter at least
+about twice a second. This is for the person
 running the test only: `boot` does not pass it on to other ECUs. An ECU reads the socket once per cycle, so one that
 hangs does not take on new faults, except for `crash`. A success of `zerometal fault` means that the fault was
-sent, not that the ECU acted on it. A fault that was injected cannot be removed, but one of the same kind
+sent, not that the ECU acted on it; the [event log](#event-log) shows when it did. A fault that was injected cannot be removed, but one of the same kind
 replaces it.
 
 The state of an ECU is not part of `inspect`; `zerometal status` learns it from the network, as another ECU would.
@@ -126,12 +127,52 @@ behaves the same.
 
 What a recording does not contain:
 
-- Faults, state changes inside an ECU and missed deadlines. Only their effects on the bus are visible.
+- Faults, state changes inside an ECU and missed deadlines. Only their effects on the bus are visible. The
+  [event log](#event-log) has them.
 - Extended, remote, error and CAN FD frames, which ZeroMetal does not support. `trace` stops at such a line.
 - Frames that arrive while the queue of the socket is full. `boot` and `trace` report how many were lost.
 
 An existing file is never overwritten. If writing fails during a run, for example because the disk is full, the run
 continues without the recording and `boot` exits with status 1.
+
+## Event log
+
+`zerometal boot --events <file>` writes what happens in a run to a new file, as
+[JSON Lines](https://jsonlines.org): one object per line.
+
+```json
+{"time":1798810674.713561,"event":"fault_injected","ecu":"braking","fault":"crash"}
+{"time":1798810674.724043,"event":"ecu_ended","ecu":"braking","signal":9}
+{"time":1798810674.767212,"event":"safe_state_requested","ecu":"braking","cause":"heartbeat timeout"}
+{"time":1798810674.768031,"event":"state_entered","ecu":"propulsion","state":"safe state"}
+```
+
+Every event has a `time`, in seconds since 1970, and a name, `event`. All but the first and the last of a run also
+have the name of an ECU, `ecu`.
+
+| Event                  | Other values       | Meaning and time                                                |
+|------------------------|--------------------|-----------------------------------------------------------------|
+| `run_started`          | `interface`        | `boot` is about to start the ECUs                               |
+| `ecu_started`          | `id`, `program`, `process` | The same moment; `process` is the process identifier    |
+| `state_entered`        | `state`            | An ECU is `starting`, `operational` or in its `safe state`      |
+| `fault_injected`       | `fault`            | A fault took effect, such as `drop=30%`                         |
+| `deadlines_missed`     | `count`, `total`   | `count` more since the last such event, `total` since the start |
+| `safe_state_requested` | `cause`            | `ecu` is the one at fault. The time is that of the frame on the bus |
+| `ecu_ended`            | `signal` or `status` | The process ended. The time is when `boot` noticed            |
+| `run_ended`            | `clean`            | `true` if every ECU ran until it was asked to stop, or was crashed on purpose |
+
+State changes, missed deadlines and every fault but `crash` are reported by the ECU itself, with the time at which
+they happened there, over the socket described under [Control](#control). An ECU reports missed deadlines at most ten
+times a second, so the time of `deadlines_missed` can be up to 100 ms after the last of them. What an ECU wanted to
+report while it was killed is lost, as is what it reports while `boot` does not run for so long that the socket is
+full.
+
+The times come from the same clock as those of a recording, so events and frames can be compared. The file is written
+about every 10 ms, sorted within each write. An event can still follow a slightly later one; sort by `time` if the
+order matters. A file without `run_ended` is from a run in which `boot` was killed.
+
+As with a recording, an existing file is never overwritten, and if writing fails the run continues without the log and
+`boot` exits with status 1.
 
 ## Transport
 

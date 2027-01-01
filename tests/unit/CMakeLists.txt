@@ -8,10 +8,12 @@ add_executable(
   duration_test.cpp
   ecu_report_test.cpp
   ecu_test.cpp
+  event_test.cpp
   fault_test.cpp
   faulty_transport_test.cpp
   file_descriptor_test.cpp
   in_memory_transport_test.cpp
+  output_file_test.cpp
   periodic_schedule_test.cpp
   protocol_test.cpp
   safety_state_machine_test.cpp

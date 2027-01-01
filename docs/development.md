@@ -88,7 +88,7 @@ On a system with a `vcan0` interface:
 
 ```bash
 cd ~/build/debug/bin
-./zerometal boot                    # until Ctrl-C; or: boot --duration 30s
+./zerometal boot                    # until Ctrl-C; or: boot --duration 30s --events run.jsonl
 ./zerometal status                  # in another shell, like the following
 ./zerometal trace                   # every frame, until Ctrl-C
 ./zerometal inspect braking         # process, missed deadlines and faults

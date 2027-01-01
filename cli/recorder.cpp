@@ -1,7 +1,5 @@
 #include "recorder.hpp"
 
-#include <filesystem>
-#include <stdexcept>
 #include <utility>
 
 #include "zerometal/can_log.hpp"
@@ -9,31 +7,22 @@
 namespace zerometal::cli {
 
 Recorder::Recorder(const std::string& interface, std::string path)
-    : interface_{interface}, path_{std::move(path)}, bus_{interface, SocketCanTransport::Timestamps::on} {
-  if (std::filesystem::exists(path_)) {
-    throw std::runtime_error{path_ + " already exists"};
-  }
-  file_.open(path_);
-  if (!file_) {
-    throw std::runtime_error{"cannot create " + path_};
-  }
-}
+    : interface_{interface}, bus_{interface, SocketCanTransport::Timestamps::on}, file_{std::move(path)} {}
 
 void Recorder::update() {
   const auto frames_before = frames_;
   while (const auto entry = bus_.receive_with_time()) {
-    file_ << format_log_line(*entry, interface_) << '\n';
+    file_.write_line(format_log_line(*entry, interface_));
     ++frames_;
   }
-  // Leaves complete lines behind if this process is killed.
-  if (frames_ != frames_before && !file_.flush()) {
-    throw std::runtime_error{"cannot write to " + path_};
+  if (frames_ != frames_before) {
+    file_.flush();
   }
 }
 
 std::string Recorder::summary() const {
   const auto lost = bus_.dropped_count();
-  return "recorded " + std::to_string(frames_) + " frames in " + path_ +
+  return "recorded " + std::to_string(frames_) + " frames in " + file_.path() +
          (lost > 0 ? ", lost " + std::to_string(lost) : "");
 }
 

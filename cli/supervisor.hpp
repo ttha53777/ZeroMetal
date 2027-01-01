@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <iosfwd>
 #include <optional>
 #include <string>
@@ -7,8 +8,9 @@
 #include <vector>
 
 #include "boot_options.hpp"
+#include "event.hpp"
 #include "zerometal/clock.hpp"
-#include "zerometal/ecu_report.hpp"
+#include "zerometal/log_time.hpp"
 #include "zerometal/runtime.hpp"
 
 namespace zerometal::cli {
@@ -35,9 +37,12 @@ class Supervisor {
   /// that was injected does not count.
   [[nodiscard]] bool shutdown();
 
+  /// Returns what has happened since the last call.
+  [[nodiscard]] std::vector<Event> take_events();
+
  private:
   struct Report {
-    EcuReport content;
+    std::uint64_t missed_deadlines;
     Duration time;
   };
 
@@ -54,9 +59,13 @@ class Supervisor {
   [[nodiscard]] Ecu* find(std::string_view name);
   void crash(Ecu& ecu);
   void record(const EcuExit& exit);
+  [[nodiscard]] static bool crashed_on_purpose(const Ecu& ecu);
+  void receive_reports(Ecu& ecu, Duration now);
 
   std::ostream* err_;
   std::vector<Ecu> ecus_;
+  std::vector<Event> events_;
+  LogTime start_ = log_time_now();  ///< Just before the ECUs are started, which is the next step.
   Runtime runtime_;
   bool clean_ = true;
 };

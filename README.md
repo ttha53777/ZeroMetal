@@ -72,6 +72,7 @@ sudo scripts/setup-vcan.sh                                            # creates 
 ./build/Linux/debug/bin/zerometal boot configs/split-brakes.json     # four ECUs, one of which crashes
 ./build/Linux/debug/bin/zerometal boot --duration 2s --record run.log # write every frame to a file
 ./build/Linux/debug/bin/zerometal trace --from run.log                # print it with its meaning
+./build/Linux/debug/bin/zerometal boot --duration 2s --fault crash:braking@1s --events run.jsonl # log what happens
 ```
 
 The first configure downloads GoogleTest and nlohmann/json. Other presets are `release`, `asan-ubsan`, `tsan` and

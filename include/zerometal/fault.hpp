@@ -40,4 +40,7 @@ struct Fault {
 /// Inverse of parse_fault for the values it returns.
 [[nodiscard]] std::string format_fault(const Fault& fault);
 
+/// Inverse of parse_fault_without_time for the values it returns.
+[[nodiscard]] std::string format_fault_without_time(const Fault& fault);
+
 }  // namespace zerometal
