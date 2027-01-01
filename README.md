@@ -2,105 +2,95 @@
 
 Real controllers. Virtual hardware.
 
-ZeroMetal is a development and testing environment for distributed embedded systems that needs no
-physical hardware. It is initially aimed at automotive electronic control units (ECUs).
+A car is a network of small computers, and many of its worst bugs appear only between them: one stops responding,
+a message arrives late, a sensor repeats an old value. Testing that usually takes a bench full of hardware.
 
-**Status: early development.** Three virtual ECUs (braking, propulsion, safety) run as separate
-processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
-safe state. `zerometal boot` runs them and `zerometal status` shows their state. `boot`
-can also inject faults: an ECU that crashes, falls silent or misses its deadlines, and frames
-that are lost, malformed, late or out of date. A
-[JSON file](docs/configuration.md) can describe a vehicle with other ECUs, timeouts and faults, including
-[ECUs of your own](examples/custom-controller/README.md). The braking and propulsion ECUs do not model an actuator. Timing on one virtual machine is reported in
-[docs/measurements.md](docs/measurements.md). The [roadmap](docs/roadmap.md) describes what comes next.
+ZeroMetal runs each electronic control unit (ECU) as its own Linux process on a virtual CAN bus. You can break them
+on purpose, watch how the others react and get a full record of it, on a laptop or in CI.
 
-## Problem
+## Example
 
-Software for a braking or propulsion controller only shows many of its failure modes when it runs
-next to other controllers on a shared network: a peer stops responding, a message arrives late, a
-sensor value goes stale. Reproducing these on a bench needs hardware that is scarce, shared between
-developers and awkward to use in CI.
-
-Running each controller as a Linux process on a virtual CAN bus makes the same scenarios available
-on a laptop and on a CI runner, where they can be scripted and repeated. It does not replace testing
-on the target hardware: timing, drivers, peripherals and electrical behaviour are not reproduced.
-
-## Intended architecture
-
-```mermaid
-flowchart TB
-    CLI[zerometal CLI] --> RT[Runtime: launches and supervises processes]
-    RT --> P[Propulsion ECU]
-    RT --> B[Braking ECU]
-    RT --> S[Safety ECU]
-    P <--> BUS[(Virtual CAN bus)]
-    B <--> BUS
-    S <--> BUS
-```
-
-Controllers are separate processes written against a small ECU SDK, and reach the network only
-through a transport interface (SocketCAN, or in-memory for unit tests). See
-[docs/architecture.md](docs/architecture.md).
-
-## Build and test
-
-With Docker (macOS or Linux):
+Crash the rear brakes of a four-ECU vehicle two seconds into a run:
 
 ```bash
-scripts/dev.sh cmake --workflow --preset debug                        # configure, build, test
-scripts/dev.sh ./build/Linux/debug/bin/zerometal --version
-scripts/dev.sh scripts/check.sh                                       # everything CI checks except vcan
+zerometal boot configs/split-brakes.json --events run.jsonl
 ```
 
-On Linux without Docker (Ubuntu 24.04):
+Some of the events from one run:
+
+```json
+{"time":1798812749.311602,"event":"fault_injected","ecu":"rear-brakes","fault":"crash"}
+{"time":1798812749.378833,"event":"safe_state_requested","ecu":"rear-brakes","cause":"heartbeat timeout"}
+{"time":1798812749.382664,"event":"state_entered","ecu":"propulsion","state":"safe state"}
+{"time":1798812749.382852,"event":"state_entered","ecu":"front-brakes","state":"safe state"}
+```
+
+Nobody told the safety ECU about the crash. It noticed 67 ms later because heartbeats stopped arriving, which is the
+only way it could find out on a real bus.
+
+## What it does
+
+- **Seven faults**, planned or injected into a running vehicle: crash, silence, stuck values, dropped, malformed and
+  delayed frames, and control cycles that overrun their deadline.
+- **Your own controllers**, written in C++ against a small SDK and added to a vehicle in a
+  [JSON file](docs/configuration.md). See the [cruise control example](examples/custom-controller/README.md).
+- **Control of a live run** from another shell: `status`, `inspect`, `fault` and `shutdown`.
+- **Recordings** in the `candump` format, which can-utils can read and replay, and an event log as JSON Lines on the same
+  clock.
+
+## How it works
+
+```mermaid
+flowchart LR
+    CLI[zerometal boot] -- starts, supervises, injects faults --> S[Safety ECU] & B[Braking ECU] & P[Propulsion ECU] & C[Your ECU]
+    S & B & P & C <--> BUS[(Virtual CAN bus)]
+```
+
+Some decisions behind it:
+
+- **Real process isolation.** An ECU that crashes cannot corrupt another, and killing its process stands in for
+  losing power. If the runtime itself is killed, the kernel stops its ECUs.
+- **The same controller code, live and simulated.** Controllers see only a transport and the time they are given. They
+  run on SocketCAN in real time, or in one process with a simulated clock, where tests repeat exactly.
+- **Faults are invisible to controllers.** Frame faults are injected below the controller, in the transport.
+- **Tolerant of pauses.** Virtual machines stall. The time between two control cycles counts only up to a limit towards
+  a timeout, so an ECU that was paused once does not mistake its own absence for the silence of the others.
+- **Measured, not assumed.** In three runs of 200 crashes each, the median time to detect one was about 62 ms and the
+  99th percentile about 80 ms, with a 60 ms timeout. That was on one virtual machine;
+  [measurements](docs/measurements.md) has the method, the outliers and the limits.
+
+It is written in C++20. CI builds with GCC and Clang on x86-64 and ARM64, runs the tests under the address, undefined
+behaviour and thread sanitizers, and runs whole vehicles on a virtual CAN bus. [Architecture](docs/architecture.md) covers the
+design in depth.
+
+## Try it
+
+On Ubuntu 24.04:
 
 ```bash
 sudo scripts/install-deps.sh
-cmake --workflow --preset debug
-./build/Linux/debug/bin/zerometal --version
+cmake --workflow --preset debug          # configure, build, test
+sudo scripts/setup-vcan.sh               # create vcan0
+export PATH="$PWD/build/Linux/debug/bin:$PATH"
+
+zerometal boot                           # runs until Ctrl-C
+zerometal status                         # in another shell, with the same PATH, like the following
+zerometal fault braking drop=30%
+zerometal trace --duration 1s            # print every frame with its meaning
+zerometal shutdown
 ```
 
-With a virtual CAN interface (Linux only):
+On macOS, use the provided Linux VM: Docker Desktop has no CAN support, but can build and run the other tests.
+[Development](docs/development.md) explains both.
 
-```bash
-sudo scripts/setup-vcan.sh                                            # creates vcan0
-./build/Linux/debug/bin/zerometal boot                                # runs until Ctrl-C
-./build/Linux/debug/bin/zerometal status                              # in another shell
-./build/Linux/debug/bin/zerometal fault braking crash                 # the others enter their safe state
-./build/Linux/debug/bin/zerometal shutdown
-./build/Linux/debug/bin/zerometal boot --duration 2s --fault crash:braking@1s
-./build/Linux/debug/bin/zerometal boot configs/split-brakes.json     # four ECUs, one of which crashes
-./build/Linux/debug/bin/zerometal boot --duration 2s --record run.log # write every frame to a file
-./build/Linux/debug/bin/zerometal trace --from run.log                # print it with its meaning
-./build/Linux/debug/bin/zerometal boot --duration 2s --fault crash:braking@1s --events run.jsonl # log what happens
-```
+## Status and limits
 
-The first configure downloads GoogleTest and nlohmann/json. Other presets are `release`, `asan-ubsan`, `tsan` and
-`tidy`. See [docs/development.md](docs/development.md) for details, including how to run the ECUs and the Linux VM needed
-for virtual CAN on macOS.
+Early development. The fault injection, configuration, control, recording and event log described above work. Execution
+timing and deterministic replay of recordings are [next](docs/roadmap.md).
 
-## Known limitations
+- The bundled ECUs exchange heartbeats and enter a simulated safe state. They do not model brakes or motors.
+- Linux gives no hard real-time guarantee, and drivers, peripherals and electrical behaviour are not simulated. Testing
+  on the target hardware is still needed.
+- ZeroMetal is a test tool. It is not certified and must not control a vehicle.
 
-- Docker Desktop's Linux kernel is built without CAN support. SocketCAN work on macOS needs a Linux
-  VM; a [Lima configuration](scripts/lima/zerometal-dev.yaml) is provided.
-- ZeroMetal targets a general-purpose Linux kernel and makes no hard real-time guarantee.
-- It is a simulation and test tool. It is not certified and must not control a vehicle.
-- Native macOS builds are limited to the portable code. AddressSanitizer and ThreadSanitizer are
-  supported on Linux only.
-
-## Roadmap
-
-1. Three virtual ECUs on a virtual CAN bus, heartbeat monitoring, a safety state machine and
-   process-kill fault injection.
-2. Configuration-driven topologies, more fault types and control of a running system.
-3. Tracing, scenario recording and deterministic replay.
-
-Details are in [docs/roadmap.md](docs/roadmap.md).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[MIT](LICENSE)
+[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
