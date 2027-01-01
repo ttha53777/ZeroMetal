@@ -2,11 +2,14 @@
 
 Real controllers. Virtual hardware.
 
-A car is a network of small computers, and many of its worst bugs appear only between them: one stops responding,
-a message arrives late, a sensor repeats an old value. Testing that usually takes a bench full of hardware.
+**When one computer in a car fails, the others have to notice and react safely. That is hard to test.**
 
-ZeroMetal runs each electronic control unit (ECU) as its own Linux process on a virtual CAN bus. You can break them
-on purpose, watch how the others react and get a full record of it, on a laptop or in CI.
+If the brake controller goes silent, every other controller has a fraction of a second to notice and react safely.
+Checking that they do usually takes a bench full of hardware that is scarce, shared and awkward to automate.
+
+ZeroMetal makes it a test you can run on every commit. Each controller (ECU) runs as a real Linux process on a virtual
+CAN bus. Crash one, delay its messages or freeze its sensor values, and get a timestamped record of how the rest of the
+vehicle reacted.
 
 ## Example
 
