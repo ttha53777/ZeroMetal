@@ -90,13 +90,18 @@ shutdown on `SIGTERM` or `SIGINT`. Tests drive the same controllers with a simul
 Cycles start on a fixed grid. After an overrun the next cycle runs at once and any others that were
 missed are skipped, not run in a burst. Missed deadlines are counted and printed on exit.
 
-A frame is timestamped when the controller's cycle reads it, not when it arrives. If the safety ECU
-is itself not scheduled for longer than the heartbeat timeout, it reports a lost peer even if
-heartbeats were waiting in its queue.
+A frame is timestamped when the controller's cycle reads it, not when it arrives.
 
-The same happens when the whole machine pauses. In one observed run, a virtual machine competing with
-a container build stopped for about 270 ms, and every ECU entered the safe state with no fault
-injected. Missed deadlines in the exit message identify such runs.
+An ECU that was itself paused must not take its own absence for the silence of its peers. This happens
+in practice: virtual machines on a busy host were observed to stop for 170 to 270 ms, longer than the
+60 ms heartbeat timeout. Each interval between two cycles therefore counts for at most 15 ms towards
+the timeouts of the bundled ECUs, however long it was. The cost is that an ECU lost around a pause can
+be noticed up to 60 ms after the pause ends. Repeated pauses delay detection but cannot prevent it,
+because every cycle still counts.
+
+An ECU that pauses while its peers keep running is still reported as lost. Pauses that differ between
+ECUs, such as one CPU stopping for longer than the rest, can also still cause this. Missed deadlines in
+the exit message identify such runs.
 
 ## Time and determinism
 

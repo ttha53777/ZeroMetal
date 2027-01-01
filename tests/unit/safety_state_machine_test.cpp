@@ -150,6 +150,33 @@ TEST(SafetyStateMachine, StaysNominalWithPeriodicHeartbeatsUntilOneStops) {
                                           .detected_at = last_braking_heartbeat + 60ms}));
 }
 
+TEST(SafetyStateMachine, PauseOfTheCallerCountsForAtMostOneStep) {
+  SafetyStateMachine machine{monitored, {.startup = 500ms, .heartbeat = 60ms, .max_step = 15ms}, TimePoint{}};
+  // One pause during startup and one while nominal, each longer than every timeout.
+  machine.on_heartbeat(EcuId::braking, TimePoint{10s});
+  EXPECT_EQ(machine.on_heartbeat(EcuId::propulsion, TimePoint{10s}), SafetyState::nominal);
+  EXPECT_EQ(machine.update(TimePoint{20s}), SafetyState::nominal);
+
+  // 15 ms have counted so far, so 45 ms remain.
+  for (const auto elapsed : {10ms, 20ms, 30ms, 40ms}) {
+    EXPECT_EQ(machine.update(TimePoint{20s + elapsed}), SafetyState::nominal);
+  }
+  EXPECT_EQ(machine.update(TimePoint{20s + 45ms}), SafetyState::safe_state_requested);
+  ASSERT_TRUE(machine.fault().has_value());
+  EXPECT_EQ(machine.fault()->detected_at, TimePoint{20s + 45ms});
+}
+
+TEST(SafetyStateMachine, RepeatedPausesDoNotPreventDetection) {
+  SafetyStateMachine machine{monitored, {.startup = 500ms, .heartbeat = 60ms, .max_step = 15ms}, TimePoint{}};
+  machine.on_heartbeat(EcuId::braking, TimePoint{});
+  machine.on_heartbeat(EcuId::propulsion, TimePoint{});
+
+  EXPECT_EQ(machine.update(TimePoint{1s}), SafetyState::nominal);
+  EXPECT_EQ(machine.update(TimePoint{2s}), SafetyState::nominal);
+  EXPECT_EQ(machine.update(TimePoint{3s}), SafetyState::nominal);
+  EXPECT_EQ(machine.update(TimePoint{4s}), SafetyState::safe_state_requested);
+}
+
 TEST(SafetyStateMachine, RejectsInvalidConfiguration) {
   constexpr std::array duplicates{EcuId::braking, EcuId::braking};
   const auto construct = [](std::span<const EcuId> ecus, SafetyTimeouts limits) {
@@ -160,6 +187,8 @@ TEST(SafetyStateMachine, RejectsInvalidConfiguration) {
   EXPECT_THROW(construct(duplicates, timeouts), std::invalid_argument);
   EXPECT_THROW(construct(monitored, {.startup = 0ms, .heartbeat = 60ms}), std::invalid_argument);
   EXPECT_THROW(construct(monitored, {.startup = 500ms, .heartbeat = -1ms}), std::invalid_argument);
+  EXPECT_THROW(construct(monitored, {.startup = 500ms, .heartbeat = 60ms, .max_step = 0ms}),
+               std::invalid_argument);
 }
 
 }  // namespace

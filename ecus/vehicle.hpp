@@ -22,8 +22,10 @@ inline constexpr std::array vehicle{VehicleEcu{.id = EcuId::safety, .name = "saf
 /// The ECUs that the safety ECU monitors.
 inline constexpr std::array monitored_ecus{EcuId::braking, EcuId::propulsion};
 
-/// Initial targets from docs/roadmap.md; not derived from measurements.
+/// Initial targets from docs/roadmap.md; not derived from measurements. The step
+/// allows for jitter in the 10 ms control period.
 inline constexpr SafetyTimeouts safety_timeouts{.startup = std::chrono::milliseconds{500},
-                                                .heartbeat = std::chrono::milliseconds{60}};
+                                                .heartbeat = std::chrono::milliseconds{60},
+                                                .max_step = std::chrono::milliseconds{15}};
 
 }  // namespace zerometal::ecus

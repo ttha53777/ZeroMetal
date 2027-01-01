@@ -55,6 +55,9 @@ class Vehicle {
     }
   }
 
+  /// Time passes, but no ECU runs.
+  void pause_for(Duration duration) { clock_.advance(duration); }
+
   /// The first safe-state request on the bus and when it was sent.
   [[nodiscard]] std::optional<std::pair<TimePoint, SafeStateRequest>> first_request() const {
     for (const auto& [time, frame] : trace_) {
@@ -111,6 +114,34 @@ TEST(SimulatedVehicle, LosingBrakingLeadsToSafeState) {
   EXPECT_LE(request->first - stopped_at, 70ms);
   EXPECT_EQ(vehicle.safety().state(), EcuState::safe_state);
   EXPECT_EQ(vehicle.propulsion().state(), EcuState::safe_state);
+}
+
+TEST(SimulatedVehicle, StaysOperationalWhenTheMachinePauses) {
+  Vehicle vehicle;
+  for (const auto pause : {70ms, 270ms, 5000ms}) {
+    vehicle.run_for(1s);
+    vehicle.pause_for(pause);
+  }
+  vehicle.run_for(1s);
+
+  EXPECT_EQ(vehicle.first_request(), std::nullopt);
+  EXPECT_EQ(vehicle.safety().state(), EcuState::operational);
+  EXPECT_EQ(vehicle.braking().state(), EcuState::operational);
+  EXPECT_EQ(vehicle.propulsion().state(), EcuState::operational);
+}
+
+TEST(SimulatedVehicle, DetectsEcuLostDuringPause) {
+  Vehicle vehicle;
+  vehicle.run_for(1s);
+  vehicle.braking().stop();
+  vehicle.pause_for(270ms);
+  const auto resumed_at = vehicle.now();
+  vehicle.run_for(200ms);
+
+  const auto request = vehicle.first_request();
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->second.ecu, EcuId::braking);
+  EXPECT_LE(request->first - resumed_at, 60ms);
 }
 
 TEST(SimulatedVehicle, LosingSafetyEcuPutsTheOthersInSafeState) {

@@ -11,6 +11,7 @@
 #include "cli.hpp"
 #include "commands.hpp"
 #include "vehicle.hpp"
+#include "zerometal/observed_time.hpp"
 #include "zerometal/protocol.hpp"
 #include "zerometal/runtime.hpp"
 #include "zerometal/socketcan_transport.hpp"
@@ -39,8 +40,9 @@ bool has_ecus(const std::string& interface) {
   constexpr std::chrono::milliseconds poll_interval{1};
 
   SocketCanTransport bus{interface};
-  const auto deadline = steady_clock::now() + listening_time;
-  while (steady_clock::now() < deadline) {
+  const TimePoint start = steady_clock::now();
+  ObservedTime time{start, ecus::safety_timeouts.max_step};
+  while (time.advance(steady_clock::now()) < start + listening_time) {
     const auto frame = bus.receive();
     if (!frame) {
       std::this_thread::sleep_for(poll_interval);

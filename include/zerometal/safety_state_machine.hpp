@@ -7,6 +7,7 @@
 
 #include "zerometal/clock.hpp"
 #include "zerometal/ecu_id.hpp"
+#include "zerometal/observed_time.hpp"
 #include "zerometal/safety_fault.hpp"
 
 namespace zerometal {
@@ -20,6 +21,9 @@ enum class SafetyState : std::uint8_t {
 struct SafetyTimeouts {
   Duration startup;    ///< Time allowed from start until every ECU is alive.
   Duration heartbeat;  ///< Silence after which an ECU is no longer alive.
+  /// The most that the time between two calls may count towards a timeout, so that a pause of the
+  /// caller is not taken for silence. See ObservedTime. Unlimited by default.
+  Duration max_step = Duration::max();
 };
 
 struct SafetyFault {
@@ -33,7 +37,8 @@ struct SafetyFault {
 /// Decides from heartbeats and elapsed time when a simulated safe state must be requested.
 ///
 /// Performs no I/O and reads no clock: callers pass the current time, which must not decrease
-/// between calls. A timeout expires at the instant the elapsed time reaches it. For simulation and
+/// between calls. A timeout expires at the instant the elapsed time, as limited by `max_step`, reaches
+/// it. For simulation and
 /// testing only.
 class SafetyStateMachine {
  public:
@@ -56,15 +61,18 @@ class SafetyStateMachine {
  private:
   struct Peer {
     EcuId ecu{};
-    std::optional<TimePoint> last_heartbeat;
+    std::optional<TimePoint> last_heartbeat;  ///< In observed time.
   };
 
+  /// Applies timeouts that expired by `observed_now`; `now` is recorded in the fault.
+  void apply_timeouts(TimePoint observed_now, TimePoint now);
   [[nodiscard]] const Peer& most_overdue() const;
   void request_safe_state(SafetyFaultKind kind, TimePoint now);
 
   std::vector<Peer> peers_;
   SafetyTimeouts timeouts_;
   TimePoint start_;
+  ObservedTime observed_time_;
   SafetyState state_ = SafetyState::init;
   std::optional<SafetyFault> fault_;
 };

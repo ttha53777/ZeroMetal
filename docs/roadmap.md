@@ -49,7 +49,8 @@ stateDiagram-v2
 
 An ECU is alive while its last heartbeat is more recent than the heartbeat timeout. One that falls
 silent during startup must be heard again before the state becomes nominal. A timeout expires when
-the elapsed time reaches it, and a late heartbeat does not undo it.
+the elapsed time reaches it, and a late heartbeat does not undo it. A pause of the monitoring ECU itself
+counts for at most 15 ms.
 
 ### Work in order
 
