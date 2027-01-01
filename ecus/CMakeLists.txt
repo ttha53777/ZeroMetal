@@ -7,6 +7,9 @@ target_link_libraries(
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_ecus)
 
+# `zerometal boot` looks for the ECU executables in its own directory.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   foreach(name IN ITEMS braking propulsion safety)
     add_executable(zerometal-${name} ${name}_main.cpp)

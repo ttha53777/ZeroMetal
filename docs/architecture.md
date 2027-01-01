@@ -23,12 +23,12 @@ not restart an ECU that ends.
 | Component     | Location             | Responsibility                                      | Status  |
 |---------------|----------------------|-----------------------------------------------------|---------|
 | Core          | `src/core`           | Version, shared value types, clock interface        | Version, CAN frame, clock interface, simulated clock |
-| CLI           | `cli`                | Command-line front end                              | `--version`, `--help` |
+| CLI           | `cli`                | Command-line front end                              | `boot`, `status` |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
-| Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Library only; not used by the CLI |
+| Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
 | Fault         | `src/fault`          | Scripted failures                                   | Planned |
 | Observability | `src/observability`  | Structured events, traces, timing, recording        | Planned |
 
@@ -39,6 +39,7 @@ Directories are created when their first code lands.
 ```mermaid
 flowchart LR
     CLI --> Runtime --> Fault
+    CLI --> ECUs
     Runtime --> Observability
     ECU[ECU SDK] --> Transport --> Core
     ECU --> Observability --> Core
@@ -48,6 +49,24 @@ flowchart LR
 ```
 
 Controller logic depends on the transport interface, never on SocketCAN headers.
+
+The CLI depends on the bundled ECUs only for the list of ECUs in the vehicle, which is compiled in.
+
+## Command line
+
+`zerometal boot` starts the three ECUs, whose executables must be in the same directory as `zerometal`,
+and runs in the foreground until Ctrl-C, `SIGTERM`, `--duration` or the end of every ECU. It reports an
+ECU that ends but keeps the others running. Its exit status is 0 only if every ECU ran until it was
+asked to stop and then stopped cleanly; entering the safe state does not affect it.
+
+`zerometal status` needs no connection to `boot`. It listens to the bus for 200 ms without sending, and
+prints the last state and heartbeat heard from each ECU and any safe-state request. Its exit status is
+0 only if all three are operational and heard within the heartbeat timeout, with no safe state
+requested.
+
+Two vehicles on one interface cannot be told apart, and the second would hide the loss of an ECU in the
+first. `boot` therefore listens for 100 ms and refuses to start if it hears a heartbeat. Two `boot`
+commands started at the same moment can still miss each other; use an interface per vehicle.
 
 ## Transport
 

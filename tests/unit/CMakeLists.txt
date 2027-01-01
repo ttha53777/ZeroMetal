@@ -9,6 +9,7 @@ add_executable(
   protocol_test.cpp
   safety_state_machine_test.cpp
   simulated_clock_test.cpp
+  vehicle_status_test.cpp
   version_test.cpp)
 target_link_libraries(
   zerometal_unit_tests

@@ -1,12 +1,21 @@
-# Command handling lives in a library so it can be unit tested without spawning a process.
-add_library(zerometal_cli_lib cli.cpp)
+# Command handling lives in a library so it can be tested without spawning a process.
+add_library(zerometal_cli_lib cli.cpp vehicle_status.cpp)
 target_include_directories(zerometal_cli_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(
   zerometal_cli_lib
-  PUBLIC zerometal::core
-  PRIVATE zerometal_warnings)
+  PUBLIC zerometal::ecu
+  PRIVATE zerometal_ecus zerometal_warnings)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(zerometal_cli_lib PRIVATE boot.cpp status.cpp)
+  target_link_libraries(zerometal_cli_lib PRIVATE zerometal::runtime)
+endif()
 zerometal_enable_static_analysis(zerometal_cli_lib)
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 
 add_executable(zerometal main.cpp)
 target_link_libraries(zerometal PRIVATE zerometal_cli_lib zerometal_warnings)
 zerometal_enable_static_analysis(zerometal)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_dependencies(zerometal zerometal-braking zerometal-propulsion zerometal-safety)
+endif()

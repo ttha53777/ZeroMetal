@@ -23,18 +23,6 @@ extern "C" void request_stop(int /*signal*/) { stop_requested = 1; }
 
 TimePoint monotonic_now() { return std::chrono::steady_clock::now(); }
 
-std::string_view to_string(EcuState state) {
-  switch (state) {
-    case EcuState::starting:
-      return "starting";
-    case EcuState::operational:
-      return "operational";
-    case EcuState::safe_state:
-      return "safe state";
-  }
-  return "unknown";
-}
-
 /// Writes one line in a single call, so that lines from ECUs sharing a terminal do not interleave.
 void log(const std::string& name, std::string_view message) {
   std::string line = name;

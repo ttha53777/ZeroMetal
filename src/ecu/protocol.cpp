@@ -23,6 +23,18 @@ CanFrame make_frame(std::uint32_t id, std::span<const std::byte> data) {
 
 }  // namespace
 
+std::string_view to_string(EcuState state) noexcept {
+  switch (state) {
+    case EcuState::starting:
+      return "starting";
+    case EcuState::operational:
+      return "operational";
+    case EcuState::safe_state:
+      return "safe state";
+  }
+  return "unknown";
+}
+
 CanFrame encode(const Heartbeat& heartbeat) {
   const std::array<std::byte, payload_size> data{static_cast<std::byte>(heartbeat.state),
                                                  static_cast<std::byte>(heartbeat.sequence)};

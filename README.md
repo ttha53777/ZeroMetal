@@ -7,8 +7,9 @@ physical hardware. It is initially aimed at automotive electronic control units 
 
 **Status: early development.** Three virtual ECUs (braking, propulsion, safety) run as separate
 processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
-safe state. A runtime library starts, supervises and stops them, but no command uses it yet: outside
-the tests, the ECUs are started by hand. There is no fault injection, and the braking and propulsion ECUs do not model an actuator. The [roadmap](docs/roadmap.md) describes what comes next.
+safe state. `zerometal boot` runs them and `zerometal status` shows their state. There is no fault
+injection command yet, and the braking and propulsion ECUs do not model an actuator. The
+[roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem
 
@@ -36,8 +37,7 @@ flowchart TB
 
 Controllers are separate processes written against a small ECU SDK, and reach the network only
 through a transport interface (SocketCAN, or in-memory for unit tests). See
-[docs/architecture.md](docs/architecture.md). The CLI does not use the
-runtime yet; it only reports its version.
+[docs/architecture.md](docs/architecture.md).
 
 ## Build and test
 
@@ -45,7 +45,7 @@ With Docker (macOS or Linux):
 
 ```bash
 scripts/dev.sh cmake --workflow --preset debug                        # configure, build, test
-scripts/dev.sh ./build/Linux/debug/cli/zerometal --version
+scripts/dev.sh ./build/Linux/debug/bin/zerometal --version
 scripts/dev.sh scripts/check.sh                                       # everything CI checks except vcan
 ```
 
@@ -54,7 +54,15 @@ On Linux without Docker (Ubuntu 24.04):
 ```bash
 sudo scripts/install-deps.sh
 cmake --workflow --preset debug
-./build/Linux/debug/cli/zerometal --version
+./build/Linux/debug/bin/zerometal --version
+```
+
+With a virtual CAN interface (Linux only):
+
+```bash
+sudo scripts/setup-vcan.sh                                            # creates vcan0
+./build/Linux/debug/bin/zerometal boot                                # runs until Ctrl-C
+./build/Linux/debug/bin/zerometal status                              # in another shell
 ```
 
 The first configure downloads GoogleTest. Other presets are `release`, `asan-ubsan`, `tsan` and

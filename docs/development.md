@@ -76,16 +76,18 @@ interface does not survive a reboot. `limactl delete -f zerometal` removes the V
 
 `scripts/check.sh` writes into `build/`, so run it from a writable copy of the repository.
 
-## Running the ECUs
+## Running the vehicle
 
-On a system with a `vcan0` interface, start all three within the 500 ms startup timeout:
+On a system with a `vcan0` interface:
 
 ```bash
-cd ~/build/debug/ecus
-./zerometal-safety vcan0 & ./zerometal-braking vcan0 & ./zerometal-propulsion vcan0 &
+cd ~/build/debug/bin
+./zerometal boot                    # until Ctrl-C; or: boot --duration 30s
+./zerometal status                  # in another shell
 pkill -KILL -f zerometal-braking    # the others report "safe state"
-pkill -f 'zerometal-(safety|propulsion)'
 ```
+
+Each ECU can also be run on its own, for example `./zerometal-safety vcan0`.
 
 `candump vcan0` shows the heartbeats (`101` to `103`) and, after the kill, the safe-state request
 (`010`).

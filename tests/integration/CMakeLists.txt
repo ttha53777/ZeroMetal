@@ -3,7 +3,7 @@ add_test(NAME cli.version COMMAND zerometal --version)
 set_tests_properties(cli.version PROPERTIES PASS_REGULAR_EXPRESSION "^zerometal ${PROJECT_VERSION}\n$" LABELS
                                                                     integration)
 
-add_test(NAME cli.unknown_command_fails COMMAND zerometal boot)
+add_test(NAME cli.unknown_command_fails COMMAND zerometal unknown)
 set_tests_properties(cli.unknown_command_fails PROPERTIES WILL_FAIL TRUE LABELS integration)
 
 add_executable(zerometal_simulation_tests simulated_vehicle_test.cpp)
@@ -18,15 +18,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   zerometal_enable_static_analysis(zerometal_runtime_tests)
   gtest_discover_tests(zerometal_runtime_tests PROPERTIES LABELS integration)
 
-  add_executable(zerometal_socketcan_tests ecu_process_test.cpp socketcan_transport_test.cpp)
-  target_link_libraries(zerometal_socketcan_tests PRIVATE zerometal::ecu zerometal::runtime zerometal_warnings
-                                                          GTest::gtest_main)
+  add_executable(zerometal_socketcan_tests cli_process_test.cpp ecu_process_test.cpp socketcan_transport_test.cpp)
+  target_link_libraries(zerometal_socketcan_tests PRIVATE zerometal_cli_lib zerometal::ecu zerometal::runtime
+                                                          zerometal_warnings GTest::gtest_main)
   target_compile_definitions(
     zerometal_socketcan_tests
     PRIVATE ZEROMETAL_BRAKING_ECU="$<TARGET_FILE:zerometal-braking>"
             ZEROMETAL_PROPULSION_ECU="$<TARGET_FILE:zerometal-propulsion>"
-            ZEROMETAL_SAFETY_ECU="$<TARGET_FILE:zerometal-safety>")
-  add_dependencies(zerometal_socketcan_tests zerometal-braking zerometal-propulsion zerometal-safety)
+            ZEROMETAL_SAFETY_ECU="$<TARGET_FILE:zerometal-safety>"
+            ZEROMETAL_CLI="$<TARGET_FILE:zerometal>")
+  add_dependencies(zerometal_socketcan_tests zerometal zerometal-braking zerometal-propulsion zerometal-safety)
   target_include_directories(zerometal_socketcan_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
   zerometal_enable_static_analysis(zerometal_socketcan_tests)
 
