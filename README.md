@@ -1,7 +1,5 @@
 # ZeroMetal
 
-Real controllers. Virtual hardware.
-
 **When one computer in a car fails, the others have to notice and react safely. That is hard to test.**
 
 If the brake controller goes silent, every other controller has a fraction of a second to notice and react safely.
