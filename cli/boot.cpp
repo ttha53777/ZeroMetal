@@ -1,14 +1,19 @@
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <iomanip>
 #include <optional>
 #include <ostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "bus_watcher.hpp"
 #include "cli.hpp"
 #include "commands.hpp"
 #include "control_socket.hpp"
@@ -80,6 +85,28 @@ void handle(const ControlRequest& request, Supervisor& vehicle, Duration now) {
   problem ? request.fail(*problem) : request.succeed("");
 }
 
+std::string format_metres(std::uint32_t millimetres) {
+  constexpr double millimetres_per_metre = 1000;
+  std::ostringstream text;
+  text << std::fixed << std::setprecision(1) << millimetres / millimetres_per_metre << " m";
+  return text.str();
+}
+
+/// What has happened since the last call. Also tells the user when the vehicle stops.
+std::vector<Event> collect_events(Supervisor& vehicle, BusWatcher& bus, std::ostream& err) {
+  auto events = vehicle.take_events();
+  for (auto& event : bus.poll()) {
+    if (const auto* const stop = std::get_if<VehicleStopped>(&event.content)) {
+      log(err, "the vehicle stopped after " + format_metres(stop->distance) +
+                   (stop->braking_distance
+                        ? ", " + format_metres(*stop->braking_distance) + " after the driver braked"
+                        : ", before the driver braked"));
+    }
+    events.push_back(std::move(event));
+  }
+  return events;
+}
+
 /// The files that a run writes if they were requested. A problem with one ends that file but not the run.
 class RunFiles {
  public:
@@ -89,7 +116,7 @@ class RunFiles {
       recorder_.emplace(options.interface, options.recording);
     }
     if (!options.events.empty()) {
-      event_log_.emplace(options.interface, options.events, options.vehicle);
+      event_log_.emplace(options.events);
     }
   }
 
@@ -149,6 +176,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   }
   std::optional<ControlServer> server;
   start_control_server(server, options.interface, err);
+  BusWatcher bus{options.interface, options.vehicle};
   Supervisor vehicle{options, err};
   const auto start = steady_clock::now();
   log(err, "running on " + options.interface + (options.duration ? "" : ", press Ctrl-C to stop"));
@@ -157,7 +185,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   while (!stop_requested() && shutdown_requests.empty() && vehicle.any_running()) {
     const Duration now = steady_clock::now() - start;
     vehicle.update(now);
-    files.update(vehicle.take_events());
+    files.update(collect_events(vehicle, bus, err));
     if (server) {
       for (auto& request : server->poll()) {
         if (request.text() == "shutdown") {
@@ -174,7 +202,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   }
 
   const bool clean = vehicle.shutdown();
-  const bool written = files.finish(vehicle.take_events());
+  const bool written = files.finish(collect_events(vehicle, bus, err));
   // Gone before the reply, so that whoever asked can start another vehicle at once.
   server.reset();
   for (const auto& request : shutdown_requests) {

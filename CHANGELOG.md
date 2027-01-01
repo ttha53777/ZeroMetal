@@ -3,6 +3,14 @@
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0.0, any minor version can change the command
 line, the file formats and the SDK.
 
+## Unreleased
+
+- A `plant` controller simulates a driver who brakes and the motion of the vehicle. The braking and propulsion ECUs turn
+  the driver's demands into forces, and bring the vehicle to a stop in the safe state. `configs/emergency-stop.json`
+  uses it.
+- `boot` prints the distance in which the vehicle stopped. The event log has `driver_braked` and `vehicle_stopped`.
+- CAN identifiers from `0x700` on are reserved for physical signals, which faults do not affect.
+
 ## 0.1.0 - 2027-01-01
 
 The first release. ZeroMetal runs the controllers of a vehicle as Linux processes on a virtual CAN bus, breaks them on

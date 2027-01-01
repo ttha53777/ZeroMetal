@@ -15,7 +15,8 @@
 namespace zerometal {
 
 /// Passes frames through to another transport, and applies injected faults to the outgoing ones. The
-/// controller using it cannot tell. Received frames are never affected. Holds a reference: the other
+/// controller using it cannot tell. Received frames and physical signals, see
+/// physical_signal.hpp, are never affected. Holds a reference: the other
 /// transport must outlive it.
 ///
 /// Faults of different kinds combine. Which frames are dropped or malformed depends only on the seed and

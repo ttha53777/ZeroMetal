@@ -19,6 +19,8 @@ spells out.
 }
 ```
 
+[configs/emergency-stop.json](../configs/emergency-stop.json) has a vehicle that [drives and brakes](architecture.md#driving).
+
 ## Keys
 
 Every key of the outer object is optional. What is left out has the same value as without a file.
@@ -40,7 +42,7 @@ Each entry of `ecus` needs a `name`, an `id` and either a `controller` or a `pro
 |--------------|----------------------------------------------------------------------------------|
 | `name`       | Identifies the ECU in faults and output: up to 32 letters, digits, `-` or `_`    |
 | `id`         | 1 to 255. Its heartbeats have the CAN identifier `0x100` + `id`                  |
-| `controller` | A bundled controller: `safety`, `braking` or `propulsion`                        |
+| `controller` | A bundled controller: `safety`, `braking`, `propulsion` or [`plant`](architecture.md#driving) |
 | `program`    | The path of a [custom program](#custom-programs), relative to the file           |
 
 Names and ids must be unique. Exactly one ECU has the controller `safety`, and there is at least one other.

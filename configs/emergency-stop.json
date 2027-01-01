@@ -1,0 +1,10 @@
+{
+  "ecus": [
+    { "name": "safety", "id": 1, "controller": "safety" },
+    { "name": "front-brakes", "id": 2, "controller": "braking" },
+    { "name": "rear-brakes", "id": 3, "controller": "braking" },
+    { "name": "propulsion", "id": 4, "controller": "propulsion" },
+    { "name": "plant", "id": 5, "controller": "plant" }
+  ],
+  "duration": "8s"
+}

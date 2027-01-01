@@ -3,6 +3,7 @@
 #include <sys/types.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -35,6 +36,17 @@ struct SafeStateRequested {
   SafetyFaultKind cause;
 };
 
+/// The driver began to brake.
+struct DriverBraked {
+  std::uint16_t speed;     ///< In millimetres per second.
+  std::uint32_t distance;  ///< In millimetres, since the start.
+};
+
+struct VehicleStopped {
+  std::uint32_t distance;                         ///< In millimetres, since the start.
+  std::optional<std::uint32_t> braking_distance;  ///< Since the driver began to brake, if that was before.
+};
+
 struct RunEnded {
   bool clean;  ///< Whether every ECU ran until it was asked to stop, or was crashed on purpose.
 };
@@ -45,7 +57,7 @@ struct Event {
   LogTime time;
   std::string ecu;  ///< The ECU concerned; for SafeStateRequested the one at fault; otherwise empty.
   std::variant<RunStarted, EcuStarted, EcuState, Fault, DeadlinesMissed, SafeStateRequested, ExitStatus,
-               CycleTiming, RunEnded>
+               CycleTiming, DriverBraked, VehicleStopped, RunEnded>
       content;
 };
 

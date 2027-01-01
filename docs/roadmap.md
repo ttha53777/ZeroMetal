@@ -1,6 +1,6 @@
 # Roadmap
 
-Milestones 1 to 3 are implemented.
+Milestones 1 to 3 are implemented and part of version 0.1.0. Milestone 4 has begun.
 
 ## Milestone 1: detect a lost controller
 
@@ -101,3 +101,8 @@ Done: recording and tracing of frames (see [architecture](architecture.md#record
 event log (see [architecture](architecture.md#event-log)); execution timing (see
 [architecture](architecture.md#execution-timing)); deterministic replay
 of one ECU at a time (see [architecture](architecture.md#replay)).
+
+## Milestone 4: effects on the vehicle
+
+Done: a plant with a driver and simple brake, motor and motion models, so that a fault has a stopping distance (see
+[architecture](architecture.md#driving)).

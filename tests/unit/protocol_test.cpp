@@ -57,6 +57,28 @@ TEST(Protocol, RejectsFramesThatAreNotSensorValues) {
   EXPECT_EQ(decode_sensor_value(CanFrame::create(0x200, bytes).value()), std::nullopt);
 }
 
+TEST(Protocol, EncodesPhysicalSignals) {
+  const ActuatorCommand command{.ecu = EcuId{0xFF}, .force = -6000};
+  const auto command_frame = encode(command);
+  EXPECT_EQ(command_frame.id(), 0x7FFU);
+  EXPECT_TRUE(std::ranges::equal(
+      command_frame.data(), std::array{std::byte{0xFF}, std::byte{0xFF}, std::byte{0xE8}, std::byte{0x90}}));
+  EXPECT_EQ(decode_actuator_command(command_frame), command);
+
+  const VehicleMotion motion{.speed = 0x0102, .brake_demand = 1000, .distance = 0x03040506};
+  const auto motion_frame = encode(motion);
+  EXPECT_EQ(motion_frame.id(), 0x700U);
+  EXPECT_TRUE(std::ranges::equal(motion_frame.data(),
+                                 std::array{std::byte{1}, std::byte{2}, std::byte{0x03}, std::byte{0xE8},
+                                            std::byte{3}, std::byte{4}, std::byte{5}, std::byte{6}}));
+  EXPECT_EQ(decode_vehicle_motion(motion_frame), motion);
+
+  EXPECT_EQ(decode_actuator_command(motion_frame), std::nullopt);
+  EXPECT_EQ(decode_vehicle_motion(command_frame), std::nullopt);
+  EXPECT_EQ(decode_actuator_command(CanFrame::create(0x701, motion_frame.data()).value()), std::nullopt);
+  EXPECT_EQ(decode_vehicle_motion(CanFrame::create(0x700, command_frame.data()).value()), std::nullopt);
+}
+
 TEST(Protocol, DecodesWhatItEncodes) {
   const Heartbeat heartbeat{.sender = EcuId{0xFF}, .state = EcuState::operational, .sequence = 255};
   const SafeStateRequest request{.kind = SafetyFaultKind::startup_timeout, .ecu = EcuId::safety};

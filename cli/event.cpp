@@ -66,6 +66,18 @@ class Describer {
     add("start_delay_us", to_json(timing.start_delay));
     add("duration_us", to_json(timing.duration));
   }
+  void operator()(const DriverBraked& driver) const {
+    name("driver_braked");
+    add("speed_mm_per_s", driver.speed);
+    add("distance_mm", driver.distance);
+  }
+  void operator()(const VehicleStopped& vehicle) const {
+    name("vehicle_stopped");
+    add("distance_mm", vehicle.distance);
+    if (vehicle.braking_distance) {
+      add("braking_distance_mm", *vehicle.braking_distance);
+    }
+  }
   void operator()(const RunEnded& run) const {
     name("run_ended");
     add("clean", run.clean);

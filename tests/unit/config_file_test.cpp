@@ -117,7 +117,7 @@ TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
       {safety + R"(, {"name": "a", "id": 2, "controller": "braking", "x": 1})",
        R"(ecus[1]: unknown key "x")"},
       {safety + R"(, {"name": "a", "id": 2, "controller": "steering"})",
-       R"(ecus[1].controller: must be "safety", "braking" or "propulsion")"},
+       R"(ecus[1].controller: must be "safety", "braking", "propulsion" or "plant")"},
       {safety + R"(, {"name": "safety", "id": 2, "controller": "braking"})",
        R"(ecus[1].name: another ECU is already called "safety")"},
       {safety + R"(, {"name": "a", "id": 1, "controller": "braking"})",

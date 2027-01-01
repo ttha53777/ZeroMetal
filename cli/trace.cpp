@@ -37,6 +37,12 @@ std::string source_of(const CanFrame& frame, const VehicleConfig& vehicle) {
   if (const auto value = decode_sensor_value(frame)) {
     return "sensor " + std::to_string(value->sensor);
   }
+  if (const auto command = decode_actuator_command(frame)) {
+    return name_of(command->ecu, vehicle);
+  }
+  if (decode_vehicle_motion(frame)) {
+    return "vehicle";
+  }
   std::ostringstream id;
   id << "0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(3) << frame.id();
   return id.str();
@@ -59,6 +65,14 @@ std::string describe_frame(const CanFrame& frame, const VehicleConfig& vehicle) 
     text << "safe-state request, " << name_of(request->ecu, vehicle) << ' ' << to_string(request->kind);
   } else if (const auto value = decode_sensor_value(frame)) {
     text << "value " << value->value << ", counter " << static_cast<unsigned int>(value->counter);
+  } else if (const auto command = decode_actuator_command(frame)) {
+    text << "force " << command->force << " N";
+  } else if (const auto motion = decode_vehicle_motion(frame)) {
+    constexpr double thousand = 1000;
+    constexpr double ten = 10;
+    text << std::fixed << std::setprecision(3) << motion->speed / thousand << " m/s, "
+         << motion->distance / thousand << " m, brake demand " << std::setprecision(1)
+         << motion->brake_demand / ten << '%';
   } else {
     text << describe_data(frame);
   }

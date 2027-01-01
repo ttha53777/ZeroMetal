@@ -1,5 +1,6 @@
 add_executable(
   zerometal_unit_tests
+  actuator_controller_test.cpp
   boot_options_test.cpp
   can_frame_test.cpp
   can_log_test.cpp
@@ -24,6 +25,7 @@ add_executable(
   summary_test.cpp
   trace_test.cpp
   value_monitor_test.cpp
+  vehicle_model_test.cpp
   vehicle_status_test.cpp
   version_test.cpp)
 target_link_libraries(
@@ -34,6 +36,7 @@ target_link_libraries(
           zerometal::transport
           zerometal_benchmark_summary
           zerometal_cli_lib
+          zerometal_ecus
           zerometal_warnings
           GTest::gtest_main)
 target_compile_definitions(zerometal_unit_tests PRIVATE ZEROMETAL_EXPECTED_VERSION="${PROJECT_VERSION}"

@@ -29,6 +29,10 @@ Some of the events from one run:
 Nobody told the safety ECU about the crash. It noticed 67 ms later because heartbeats stopped arriving, which is the
 only way it could find out on a real bus.
 
+What that means on the road depends on when it happens. In `configs/emergency-stop.json` the vehicle drives at 50 km/h
+and the driver brakes as hard as possible. In a simple model of its motion it stops after 12.5 m, and after 23.8 m if the
+rear brakes crash at that moment. [Driving](docs/architecture.md#driving) has more cases and the limits of the model.
+
 ## What it does
 
 - **Seven faults**, planned or injected into a running vehicle: crash, silence, stuck values, dropped, malformed and
@@ -90,10 +94,11 @@ On macOS, use the provided Linux VM: Docker Desktop has no CAN support, but can 
 
 ## Status and limits
 
-Early development: version 0.1.0 has everything described above, and interfaces can still change. See the
+Early development: interfaces can still change. See the
 [changelog](CHANGELOG.md) and the [roadmap](docs/roadmap.md).
 
-- The bundled ECUs exchange heartbeats and enter a simulated safe state. They do not model brakes or motors.
+- The models of brakes, motor and motion are simple and not validated. They compare scenarios, and do not predict the
+  stopping distance of a real vehicle.
 - Linux gives no hard real-time guarantee, and drivers, peripherals and electrical behaviour are not simulated. Testing
   on the target hardware is still needed.
 - ZeroMetal is a test tool. It is not certified and must not control a vehicle.

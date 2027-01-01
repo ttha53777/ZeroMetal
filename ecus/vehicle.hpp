@@ -19,6 +19,9 @@ inline constexpr std::array vehicle{VehicleEcu{.id = EcuId::safety, .name = "saf
                                     VehicleEcu{.id = EcuId::braking, .name = "braking"},
                                     VehicleEcu{.id = EcuId::propulsion, .name = "propulsion"}};
 
+/// The controllers that come with ZeroMetal. Each has an executable called `zerometal-<controller>`.
+inline constexpr std::array<std::string_view, 4> controllers{"safety", "braking", "propulsion", "plant"};
+
 /// The executable that watches all the other ECUs, which in turn watch it.
 inline constexpr std::string_view safety_controller = "safety";
 

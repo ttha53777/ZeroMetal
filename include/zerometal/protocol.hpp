@@ -42,13 +42,34 @@ struct SensorValue {
   friend bool operator==(const SensorValue&, const SensorValue&) = default;
 };
 
+/// A physical signal: the force that an ECU wants from its actuator. Identifier 0x700 + ecu.
+struct ActuatorCommand {
+  EcuId ecu;           ///< Must not be zero.
+  std::int32_t force;  ///< In newtons; negative if it slows the vehicle down.
+
+  friend bool operator==(const ActuatorCommand&, const ActuatorCommand&) = default;
+};
+
+/// A physical signal: how the vehicle really moves and what its driver does. Identifier 0x700.
+struct VehicleMotion {
+  std::uint16_t speed;         ///< In millimetres per second.
+  std::uint16_t brake_demand;  ///< From 0 to 1000.
+  std::uint32_t distance;      ///< In millimetres, since the start.
+
+  friend bool operator==(const VehicleMotion&, const VehicleMotion&) = default;
+};
+
 [[nodiscard]] CanFrame encode(const Heartbeat& heartbeat);
 [[nodiscard]] CanFrame encode(const SafeStateRequest& request);
 [[nodiscard]] CanFrame encode(const SensorValue& value);
+[[nodiscard]] CanFrame encode(const ActuatorCommand& command);
+[[nodiscard]] CanFrame encode(const VehicleMotion& motion);
 
 /// Each returns nullopt if the frame is a different message or its payload is malformed.
 [[nodiscard]] std::optional<Heartbeat> decode_heartbeat(const CanFrame& frame) noexcept;
 [[nodiscard]] std::optional<SafeStateRequest> decode_safe_state_request(const CanFrame& frame) noexcept;
 [[nodiscard]] std::optional<SensorValue> decode_sensor_value(const CanFrame& frame) noexcept;
+[[nodiscard]] std::optional<ActuatorCommand> decode_actuator_command(const CanFrame& frame) noexcept;
+[[nodiscard]] std::optional<VehicleMotion> decode_vehicle_motion(const CanFrame& frame) noexcept;
 
 }  // namespace zerometal

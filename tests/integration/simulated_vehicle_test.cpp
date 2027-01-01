@@ -11,9 +11,8 @@
 
 #include "actuator_controller.hpp"
 #include "safety_controller.hpp"
+#include "simulated_node.hpp"
 #include "vehicle.hpp"
-#include "zerometal/ecu.hpp"
-#include "zerometal/faulty_transport.hpp"
 #include "zerometal/in_memory_transport.hpp"
 #include "zerometal/simulated_clock.hpp"
 
@@ -21,34 +20,7 @@ namespace {
 
 using namespace std::chrono_literals;
 using namespace zerometal;
-
-class Node {
- public:
-  Node(InMemoryBus& bus, EcuId id, std::unique_ptr<Controller> controller)
-      : bus_transport_{bus, 64}, controller_{std::move(controller)}, ecu_{id, *controller_, transport_, 2} {}
-
-  void run_cycle(TimePoint now) {
-    if (running_ && now >= busy_until_) {
-      busy_until_ = now + cycle_time_;
-      static_cast<void>(transport_.advance(now));  // The simulated bus is never congested.
-      ecu_.run_cycle(now);
-    }
-  }
-  /// Makes every cycle from now on take this long, instead of finishing before the next is due.
-  void slow_down(Duration cycle_time) { cycle_time_ = cycle_time; }
-  void stop() { running_ = false; }
-  void inject(const Fault& fault) { transport_.inject(fault); }
-  [[nodiscard]] EcuState state() const { return ecu_.state(); }
-
- private:
-  InMemoryTransport bus_transport_;
-  FaultyTransport transport_{bus_transport_, 1};
-  std::unique_ptr<Controller> controller_;
-  Ecu ecu_;
-  bool running_ = true;
-  Duration cycle_time_{};
-  TimePoint busy_until_;
-};
+using zerometal::testing::Node;
 
 class Vehicle {
  public:
@@ -85,9 +57,9 @@ class Vehicle {
   Node& propulsion() { return propulsion_; }
 
  private:
-  static std::unique_ptr<Controller> make_actuator() {
-    return std::make_unique<ecus::ActuatorController>(std::array{EcuId::safety}, ecus::safety_timeouts,
-                                                      TimePoint{});
+  static std::unique_ptr<Controller> make_actuator(EcuId id, const ecus::ActuatorSpec& actuator) {
+    return std::make_unique<ecus::ActuatorController>(id, actuator, std::array{EcuId::safety},
+                                                      ecus::safety_timeouts, TimePoint{});
   }
 
   SimulatedClock clock_;
@@ -96,8 +68,8 @@ class Vehicle {
   Node safety_{
       bus_, EcuId::safety,
       std::make_unique<ecus::SafetyController>(ecus::monitored_ecus, ecus::safety_timeouts, TimePoint{})};
-  Node braking_{bus_, EcuId::braking, make_actuator()};
-  Node propulsion_{bus_, EcuId::propulsion, make_actuator()};
+  Node braking_{bus_, EcuId::braking, make_actuator(EcuId::braking, ecus::brake)};
+  Node propulsion_{bus_, EcuId::propulsion, make_actuator(EcuId::propulsion, ecus::motor)};
   std::vector<std::pair<TimePoint, CanFrame>> trace_;
 };
 

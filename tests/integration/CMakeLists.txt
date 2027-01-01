@@ -6,7 +6,8 @@ set_tests_properties(cli.version PROPERTIES PASS_REGULAR_EXPRESSION "^zerometal 
 add_test(NAME cli.unknown_command_fails COMMAND zerometal unknown)
 set_tests_properties(cli.unknown_command_fails PROPERTIES WILL_FAIL TRUE LABELS integration)
 
-add_executable(zerometal_simulation_tests simulated_vehicle_test.cpp)
+add_executable(zerometal_simulation_tests driving_test.cpp simulated_vehicle_test.cpp)
+target_include_directories(zerometal_simulation_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
 target_link_libraries(zerometal_simulation_tests PRIVATE zerometal_ecus zerometal::fault zerometal_warnings GTest::gtest_main)
 zerometal_enable_static_analysis(zerometal_simulation_tests)
 gtest_discover_tests(zerometal_simulation_tests PROPERTIES LABELS integration)
@@ -33,10 +34,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     PRIVATE ZEROMETAL_BRAKING_ECU="$<TARGET_FILE:zerometal-braking>"
             ZEROMETAL_PROPULSION_ECU="$<TARGET_FILE:zerometal-propulsion>"
             ZEROMETAL_SAFETY_ECU="$<TARGET_FILE:zerometal-safety>"
+            ZEROMETAL_CONFIGS="${PROJECT_SOURCE_DIR}/configs"
             ZEROMETAL_CLI="$<TARGET_FILE:zerometal>"
             ZEROMETAL_CRUISE_CONTROL="$<TARGET_FILE:cruise-control>"
             ZEROMETAL_SPEED_SENSOR="$<TARGET_FILE:speed-sensor>")
-  add_dependencies(zerometal_socketcan_tests cruise-control speed-sensor zerometal zerometal-braking zerometal-propulsion
+  add_dependencies(zerometal_socketcan_tests cruise-control speed-sensor zerometal zerometal-braking zerometal-plant zerometal-propulsion
                    zerometal-safety)
   target_include_directories(zerometal_socketcan_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
   zerometal_enable_static_analysis(zerometal_socketcan_tests)

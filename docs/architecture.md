@@ -27,7 +27,7 @@ not restart an ECU that ends.
 | CLI           | `cli`                | Command-line front end                              | `boot` with fault injection, `status`, configuration files, control of a running `boot`, recording and tracing, event log, replay |
 | Transport     | `src/transport`      | Frame send and receive; in-memory and SocketCAN     | Implemented |
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
-| Bundled ECUs  | `ecus`               | Braking, propulsion and safety controllers and executables | Implemented, no actuator model |
+| Bundled ECUs  | `ecus`               | Braking, propulsion, safety and plant controllers and executables | Implemented |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
 | Fault         | `src/fault`          | Fault descriptions; transport decorator that injects communication faults | Implemented |
@@ -147,8 +147,8 @@ continues without the recording and `boot` exits with status 1.
 {"time":1798810674.768031,"event":"state_entered","ecu":"propulsion","state":"safe state"}
 ```
 
-Every event has a `time`, in seconds since 1970, and a name, `event`. All but the first and the last of a run also
-have the name of an ECU, `ecu`.
+Every event has a `time`, in seconds since 1970, and a name, `event`. Those that concern one ECU also have its
+name, `ecu`.
 
 | Event                  | Other values       | Meaning and time                                                |
 |------------------------|--------------------|-----------------------------------------------------------------|
@@ -159,6 +159,8 @@ have the name of an ECU, `ecu`.
 | `deadlines_missed`     | `count`, `total`   | `count` more since the last such event, `total` since the start |
 | `safe_state_requested` | `cause`            | `ecu` is the one at fault. The time is that of the frame on the bus |
 | `ecu_ended`            | `signal` or `status` | The process ended. The time is when `boot` noticed            |
+| `driver_braked`        | `speed_mm_per_s`, `distance_mm` | The [driver](#driving) began to brake                |
+| `vehicle_stopped`      | `distance_mm`, `braking_distance_mm` | The vehicle stands. The second value, since the driver began to brake, is missing if that was not before |
 | `cycles_timed`         | `cycles`, `start_delay_us`, `duration_us` | The [timing](#execution-timing) of an ECU that ended, as it last reported it. Follows `ecu_ended` |
 | `run_ended`            | `clean`            | `true` if every ECU ran until it was asked to stop, or was crashed on purpose |
 
@@ -227,6 +229,9 @@ difference would be meaningful. To see how the vehicle behaves with a changed co
 
 Faults are not repeated, because they are not part of the controller: they act on its frames after these are captured.
 What they did to the other ECUs is in the captures of those, and a slow cycle is in the recorded times.
+
+The plant computes with floating-point numbers, so a build with another compiler or processor can round differently, and
+its replay can then differ in the last digit. The other bundled controllers use whole numbers only.
 
 A file made with `--record` cannot be replayed. It says when frames were on the bus, but not in which cycle an ECU
 read them or when that cycle ran.
@@ -312,6 +317,51 @@ What the bundled ECUs notice follows from their 20 ms heartbeat period and defau
   counts its missed deadlines, which `zerometal inspect` shows, but does not tell the other ECUs.
 - A slow ECU is itself slow to notice the loss of a peer, because each of its cycles counts for at most 15 ms
   towards the timeout (see below): four cycles, however long they are.
+
+## Driving
+
+A vehicle with the controller `plant`, such as [configs/emergency-stop.json](../configs/emergency-stop.json), drives.
+The plant is the part of the world that the ECUs act on. It simulates a driver, who holds 50 km/h and brakes as hard as
+possible after 3 s, and the motion that follows from the forces of brakes and motor. That shows what a fault means for
+the vehicle:
+
+| Run with `configs/emergency-stop.json` and   | Distance to stop after the driver braked |
+|----------------------------------------------|------------------------------------------|
+| no fault                                     | 12.5 m                                   |
+| `--fault crash:rear-brakes@3s`               | 23.8 m                                   |
+| `--fault crash:front-brakes@3500ms`          | 17.3 m                                   |
+| `--fault delay:plant@1s=30ms`                | 12.9 m                                   |
+| `--fault mute:rear-brakes@3s`                | 12.5 m                                   |
+
+These are typical of three runs each on one virtual machine. They vary by a metre or so with the moment at which a
+fault takes effect, and by more if a pause of the machine leads to the safe state before the driver brakes.
+`boot` prints the distance when the vehicle stops, `trace` shows the motion, and the [event log](#event-log) has both
+moments.
+
+What passes between the ECUs and the plant:
+
+| CAN ID        | Content                                                                 | Kind            |
+|---------------|-------------------------------------------------------------------------|-----------------|
+| `0x210`       | Brake demand of the driver, 0 to 1000, as the value of sensor 16        | Network message |
+| `0x211`       | Motor demand of the driver, the same as the value of sensor 17          | Network message |
+| `0x700` + id  | Force that an ECU wants from its actuator, in newtons (32 bits, signed) | Physical signal |
+| `0x700`       | Speed in mm/s (16 bits), brake demand (16 bits), distance in mm (32 bits) | Physical signal |
+
+Every number has its highest byte first. Identifiers from `0x700` on stand for the physical world, which a real vehicle
+does not send over its network. They share the bus so that a recording or capture has everything, but faults do not
+affect them. A muted brake therefore still brakes, although nobody hears from it.
+
+The braking and propulsion ECUs turn the demand into a force. In the safe state, which the safety ECU requests or which
+they enter by themselves if the demand is stale for twice the heartbeat timeout, the motor does nothing and the brakes
+apply at least half their force. The vehicle then stops even if the driver does nothing. An actuator whose ECU is silent
+for 100 ms, such as one that crashed, releases. Without a plant there is no demand, and these ECUs only exchange
+heartbeats, as in the built-in vehicle.
+
+The model is one mass of 1500 kg in a straight line on a level road, with air and rolling resistance. Each braking ECU
+provides up to 6 kN and the propulsion ECU up to 4.5 kN. Forces build up with a time constant of 50 ms and 100 ms. Tyres
+do not slip, both axles are alike, and the other brakes do not make up for a lost one. The values are plausible for a
+passenger car but are not taken from one, and the model is not validated. It compares scenarios; it does not predict the
+stopping distance of a vehicle.
 
 ## Stale values
 

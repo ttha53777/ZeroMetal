@@ -118,8 +118,8 @@ EcuId read_id(const json& value, const std::string& where) {
 
 std::string read_controller(const json& value, const std::string& where) {
   const auto& controller = read_string(value, where);
-  if (std::ranges::find(ecus::vehicle, controller, &ecus::VehicleEcu::name) == ecus::vehicle.end()) {
-    fail(where, R"(must be "safety", "braking" or "propulsion")");
+  if (std::ranges::find(ecus::controllers, controller) == ecus::controllers.end()) {
+    fail(where, R"(must be "safety", "braking", "propulsion" or "plant")");
   }
   return controller;
 }

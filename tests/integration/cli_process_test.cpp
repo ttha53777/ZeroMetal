@@ -342,6 +342,56 @@ TEST_F(CliProcessTest, MissingInterfaceIsAnError) {
   EXPECT_EQ(wait_for_exit(status), failure);
 }
 
+TEST_F(CliProcessTest, LosingBrakesMakesTheVehicleStopLater) {
+  const std::filesystem::path directory = ::testing::TempDir() + "zerometal_drive_" + interface();
+  const std::string events = directory.string() + ".jsonl";
+  std::filesystem::remove_all(directory);
+  std::filesystem::remove(events);
+  // With a longer timeout, as a pause of the machine would otherwise stop the vehicle early. The remaining
+  // brakes are fully applied when the crash is noticed, so the distance does not depend on it.
+  const std::string config = directory.string() + ".json";
+  std::ostringstream vehicle;
+  vehicle << std::ifstream{ZEROMETAL_CONFIGS "/emergency-stop.json"}.rdbuf();
+  std::ofstream{config} << R"({"timeouts": {"heartbeat": "300ms"},)" << vehicle.str().substr(1);
+  SocketCanTransport bus{interface()};
+  // The driver brakes at 3 s.
+  ChildProcess boot{ZEROMETAL_CLI,
+                    {"boot", config, "--interface", interface(), "--fault", "crash:rear-brakes@3100ms",
+                     "--events", events, "--capture", directory.string()}};
+  bool stopped = false;
+  ASSERT_TRUE(observe_until(
+      [&] {
+        for (auto frame = bus.receive(); frame && !stopped; frame = bus.receive()) {
+          const auto motion = decode_vehicle_motion(*frame);
+          stopped = motion && motion->speed == 0;
+        }
+        return stopped;
+      },
+      10s));
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+
+  double braking_distance = 0;
+  std::ifstream file{events};
+  for (std::string line; std::getline(file, line);) {
+    const auto event = nlohmann::json::parse(line);
+    if (event.at("event") == "vehicle_stopped") {
+      braking_distance = event.at("braking_distance_mm").get<double>() / 1000;
+    }
+  }
+  // About 13 m with all brakes, see driving_test.cpp.
+  EXPECT_GT(braking_distance, 17);
+  EXPECT_LT(braking_distance, 28);
+
+  for (const std::string ecu : {"plant", "front-brakes", "propulsion"}) {
+    ChildProcess replay{ZEROMETAL_CLI, {"replay", (directory / (ecu + ".capture")).string()}};
+    EXPECT_EQ(wait_for_exit(replay), success) << ecu;
+  }
+  std::filesystem::remove_all(directory);
+  std::filesystem::remove(events);
+  std::filesystem::remove(config);
+}
+
 class ConfiguredVehicleTest : public CliProcessTest {
  protected:
   void TearDown() override {

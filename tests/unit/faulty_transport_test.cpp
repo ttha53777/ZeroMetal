@@ -213,4 +213,24 @@ TEST(FaultyTransport, KeepsDelayedFramesThatTheNetworkRefuses) {
   EXPECT_EQ(transport.next_release(), std::nullopt);
 }
 
+TEST(FaultyTransport, DoesNotAffectPhysicalSignals) {
+  InMemoryBus bus;
+  InMemoryTransport peer{bus, 4};
+  InMemoryTransport inner{bus, 4};
+  FaultyTransport transport{inner, 1};
+  for (const auto& fault : {zerometal::Fault{.kind = FaultKind::mute, .time = {}},
+                            zerometal::Fault{.kind = FaultKind::freeze, .time = {}},
+                            zerometal::Fault{.kind = FaultKind::malform, .time = {}, .percent = 100},
+                            zerometal::Fault{.kind = FaultKind::delay, .time = {}, .delay = 1s}}) {
+    transport.inject(fault);
+  }
+  for (const auto value : {std::byte{1}, std::byte{2}}) {
+    const auto frame = CanFrame::create(0x700, std::array{value}).value();
+    EXPECT_TRUE(transport.send(frame));
+    EXPECT_EQ(peer.receive(), frame);
+  }
+  EXPECT_TRUE(transport.send(frame_with_id(0x6FF)));
+  EXPECT_EQ(peer.receive(), std::nullopt);
+}
+
 }  // namespace

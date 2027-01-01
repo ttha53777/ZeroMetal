@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 
+#include "zerometal/physical_signal.hpp"
+
 namespace zerometal {
 namespace {
 
@@ -57,6 +59,9 @@ std::optional<TimePoint> FaultyTransport::next_release() const noexcept {
 }
 
 bool FaultyTransport::send(const CanFrame& frame) {
+  if (is_physical_signal(frame)) {
+    return transport_->send(frame);
+  }
   // Checked first, so that a frame that is refused and sent again is not put to chance twice.
   if (delay_ > Duration::zero() && delayed_.size() == max_delayed_frames) {
     return false;

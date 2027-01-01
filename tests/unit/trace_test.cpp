@@ -35,6 +35,11 @@ TEST(DescribeFrame, ExplainsEveryMessage) {
             "safety      safe-state request, braking heartbeat timeout");
   EXPECT_EQ(describe_frame(encode(SensorValue{.sensor = 1, .value = -5, .counter = 255}), vehicle),
             "sensor 1    value -5, counter 255");
+  EXPECT_EQ(describe_frame(encode(ActuatorCommand{.ecu = EcuId::braking, .force = -6000}), vehicle),
+            "braking     force -6000 N");
+  EXPECT_EQ(
+      describe_frame(encode(VehicleMotion{.speed = 13889, .brake_demand = 1000, .distance = 41002}), vehicle),
+      "vehicle     13.889 m/s, 41.002 m, brake demand 100.0%");
   EXPECT_EQ(
       describe_frame(CanFrame::create(0x02A, std::array{std::byte{0x0B}, std::byte{0xFF}}).value(), vehicle),
       "0x02A       data 0B FF");
