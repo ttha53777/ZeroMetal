@@ -67,7 +67,9 @@ class TraceRecordingTest : public ::testing::Test {
   [[nodiscard]] const std::string& path() const { return path_; }
 
  private:
-  std::string path_ = ::testing::TempDir() + "zerometal_trace_test.log";
+  // ctest can run these tests at the same time, so each has its own file.
+  std::string path_ = ::testing::TempDir() + "zerometal_trace_" +
+                      ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".log";
   std::ostringstream out_;
   std::ostringstream err_;
 };
