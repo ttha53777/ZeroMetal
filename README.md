@@ -47,6 +47,8 @@ zerometal: check stops-within=15m FAILED: the vehicle stopped 23.822 m after the
   delayed frames, and control cycles that overrun their deadline.
 - **Your own controllers**, written in C++ against a small SDK and added to a vehicle in a
   [JSON file](docs/configuration.md). See the [cruise control example](examples/custom-controller/README.md).
+- **Programs that do not know ZeroMetal**, such as a CANopen node: a gateway connects any Linux program that uses SocketCAN
+  to the bus and injects [faults](docs/configuration.md#programs-that-do-not-know-zerometal) into what it sends.
 - **Pass or fail**: [checks](docs/configuration.md#checks) on the time to the safe state, the stopping distance or the
   absence of false alarms decide the exit status of a run, so a CI job can run a scenario.
 - **Control of a live run** from another shell: `status`, `inspect`, `fault` and `shutdown`.

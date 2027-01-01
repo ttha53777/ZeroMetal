@@ -35,8 +35,11 @@ struct BootOptions {
 /// `drop:braking@2s=30%`. Returns nullopt if it is malformed or the vehicle has no such ECU.
 [[nodiscard]] std::optional<EcuFault> parse_ecu_fault(std::string_view text, const VehicleConfig& vehicle);
 
-/// Describes why the faults cannot all be injected or the checks cannot all pass, or returns nullopt if they
-/// can.
+/// Describes why a fault of this kind is not possible in an ECU, or returns nullopt if it is.
+[[nodiscard]] std::optional<std::string> reason_against(FaultKind fault, const EcuConfig& ecu);
+
+/// Describes why the interfaces do not fit together, the faults cannot all be injected or the checks cannot
+/// all pass, or returns nullopt if there is no such problem.
 [[nodiscard]] std::optional<std::string> find_conflict(const BootOptions& options);
 
 }  // namespace zerometal::cli

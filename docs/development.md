@@ -69,6 +69,9 @@ otherwise CTest reports them as skipped:
 ZEROMETAL_TEST_CAN_INTERFACE=vcan0 ctest --test-dir ~/build/debug --output-on-failure
 ```
 
+The tests of the gateway also need two interfaces for ECUs, such as
+`ZEROMETAL_TEST_ECU_INTERFACES=vcan1,vcan2`.
+
 Use an interface that carries no other traffic, and a different one for each test run in progress.
 The whole suite takes about 40 seconds, 30 of them in the fault-free run of the milestone test. To leave
 that one out, add `-E ThirtySeconds`.

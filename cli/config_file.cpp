@@ -124,23 +124,65 @@ std::string read_controller(const json& value, const std::string& where) {
   return controller;
 }
 
+std::vector<std::string> read_command(const json& value, const std::string& where) {
+  std::vector<std::string> command;
+  for (const auto& entry : read_array(value, where)) {
+    // Arguments can be empty, and a program cannot be.
+    if (!entry.is_string() || (command.empty() && entry.get_ref<const std::string&>().empty())) {
+      fail(where + "[" + std::to_string(command.size()) + "]",
+           command.empty() ? "must be a string that is not empty" : "must be a string");
+    }
+    command.push_back(entry.get<std::string>());
+  }
+  if (command.empty()) {
+    fail(where, "must have a program");
+  }
+  return command;
+}
+
+/// Reads how an ECU is known on the bus, and how it is connected to it.
+void read_connection(const json& entry, const std::string& where, EcuConfig& ecu) {
+  const bool knows_zerometal = entry.contains("controller") || entry.contains("program");
+  if (entry.contains("id") || knows_zerometal) {
+    ecu.id = read_id(required(entry, where, "id"), where + ".id");
+  }
+  if (entry.contains("command")) {
+    static_cast<void>(required(entry, where, "interface"));
+  }
+  if (!entry.contains("interface")) {
+    if (!ecu.id) {
+      fail(where, R"(must have an "id", an "interface" or both)");
+    }
+    return;
+  }
+  if (knows_zerometal) {
+    fail(where + ".interface", R"(is only possible with "command" and "external")");
+  }
+  ecu.interface = read_string(entry["interface"], where + ".interface");
+}
+
 std::vector<EcuConfig> read_ecus(const json& value) {
   const std::string key = "ecus";
   std::vector<EcuConfig> result;
   for (const auto& entry : read_array(value, key)) {
     const auto where = key + "[" + std::to_string(result.size()) + "]";
-    check_object(entry, where, {"name", "id", "controller", "program", "external"});
+    check_object(entry, where, {"name", "id", "controller", "program", "command", "external", "interface"});
     EcuConfig ecu{.name = read_name(required(entry, where, "name"), where + ".name"),
-                  .id = read_id(required(entry, where, "id"), where + ".id"),
+                  .id = {},
                   .controller = {},
                   .program = {}};
-    if (entry.count("controller") + entry.count("program") + entry.count("external") != 1) {
-      fail(where, R"(must have exactly one of "controller", "program" and "external")");
+    if (entry.count("controller") + entry.count("program") + entry.count("command") +
+            entry.count("external") !=
+        1) {
+      fail(where, R"(must have exactly one of "controller", "program", "command" and "external")");
     }
+    read_connection(entry, where, ecu);
     if (entry.contains("controller")) {
       ecu.controller = read_controller(entry["controller"], where + ".controller");
     } else if (entry.contains("program")) {
       ecu.program = read_string(entry["program"], where + ".program");
+    } else if (entry.contains("command")) {
+      ecu.command = read_command(entry["command"], where + ".command");
     } else if (entry["external"] == true) {
       ecu.external = true;
     } else {
@@ -149,13 +191,18 @@ std::vector<EcuConfig> read_ecus(const json& value) {
     if (std::ranges::find(result, ecu.name, &EcuConfig::name) != result.end()) {
       fail(where + ".name", "another ECU is already called " + quote(ecu.name));
     }
-    if (std::ranges::find(result, ecu.id, &EcuConfig::id) != result.end()) {
+    if (ecu.id && std::ranges::find(result, ecu.id, &EcuConfig::id) != result.end()) {
       fail(where + ".id", "another ECU already has this id");
     }
     result.push_back(std::move(ecu));
   }
-  if (std::ranges::count(result, ecus::safety_controller, &EcuConfig::controller) != 1 || result.size() < 2) {
-    fail(key, "must have exactly one ECU with the controller \"safety\", and at least one other");
+  // Those without an id neither watch nor are watched.
+  const auto with_id = std::ranges::count_if(result, [](const EcuConfig& ecu) { return ecu.id.has_value(); });
+  if (result.empty() || (with_id > 0 && (with_id < 2 || std::ranges::count(result, ecus::safety_controller,
+                                                                           &EcuConfig::controller) != 1))) {
+    fail(
+        key,
+        R"(must have exactly one ECU with the controller "safety", and at least one other, unless none has an "id")");
   }
   return result;
 }
@@ -252,6 +299,9 @@ BootOptions load_config(const std::string& path) {
       if (!ecu.program.empty()) {
         // An absolute path replaces the directory.
         ecu.program = (std::filesystem::path{path}.parent_path() / ecu.program).string();
+      }
+      if (!ecu.command.empty()) {
+        ecu.command.front() = (std::filesystem::path{path}.parent_path() / ecu.command.front()).string();
       }
     }
     return options;

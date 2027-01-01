@@ -28,6 +28,10 @@ TEST(EcuReport, HasOneFormPerContent) {
                                                   .start_delay = {.p50 = 1us, .p99 = 2us, .max = 3us},
                                                   .duration = {.p50 = 4us, .p99 = 5us, .max = 6us}}}),
             "1436509052249713 timing 200 1 2 3 4 5 6");
+  EXPECT_EQ(
+      format_report({.time = time,
+                     .content = ForwardedFrames{.from_ecu = 1, .to_ecu = 2, .lost = 3, .unsupported = 4}}),
+      "1436509052249713 forwarded 1 2 3 4");
 }
 
 TEST(EcuReport, ParseIsInverseOfFormat) {
@@ -49,6 +53,11 @@ TEST(EcuReport, ParseIsInverseOfFormat) {
                                                 .start_delay = {.p50 = 0us, .p99 = 20us, .max = 4294967295us},
                                                 .duration = {.p50 = 7us, .p99 = 7us, .max = 8us}}};
   EXPECT_EQ(parse_report(format_report(timing)), timing);
+  const EcuReport forwarded{
+      .time = time,
+      .content = ForwardedFrames{
+          .from_ecu = std::numeric_limits<std::uint64_t>::max(), .to_ecu = 0, .lost = 1, .unsupported = 9}};
+  EXPECT_EQ(parse_report(format_report(forwarded)), forwarded);
 }
 
 TEST(EcuReport, RejectsEverythingElse) {
@@ -69,6 +78,12 @@ TEST(EcuReport, RejectsEverythingElse) {
                                       "1 missed-deadlines 1 ",
                                       "1 missed-deadlines 18446744073709551616",
                                       "99999999999999999999 state operational",
+                                      "1 forwarded",
+                                      "1 forwarded 1 2 3",
+                                      "1 forwarded 1 2 3 ",
+                                      "1 forwarded 1 2 3 4 5",
+                                      "1 forwarded 1 2 3 4 ",
+                                      "1 forwarded 1 2 -3 4",
                                       "1 timing",
                                       "1 timing ",
                                       "1 timing 200 1 2 3 4 5",

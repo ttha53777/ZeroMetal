@@ -4,7 +4,7 @@
 #include <chrono>
 #include <cstddef>
 #include <iomanip>
-#include <iterator>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -24,7 +24,7 @@ void VehicleStatus::on_frame(const CanFrame& frame, TimePoint now) {
 
 bool VehicleStatus::operational(TimePoint now) const {
   return !request_ && std::ranges::all_of(vehicle_.ecus, [&](const EcuConfig& ecu) {
-    const auto entry = heartbeats_.find(ecu.id);
+    const auto entry = ecu.id ? heartbeats_.find(*ecu.id) : heartbeats_.end();
     return entry != heartbeats_.end() && entry->second.state == EcuState::operational &&
            now - entry->second.time < vehicle_.timeouts.heartbeat;
   });
@@ -32,13 +32,18 @@ bool VehicleStatus::operational(TimePoint now) const {
 
 void VehicleStatus::print(std::ostream& out, TimePoint now) const {
   std::vector<EcuId> ids;
-  std::ranges::transform(vehicle_.ecus, std::back_inserter(ids), &EcuConfig::id);
+  std::size_t longest_name = 0;
+  for (const auto& ecu : vehicle_.ecus) {
+    longest_name = std::max(longest_name, ecu.name.size());
+    if (ecu.id) {
+      ids.push_back(*ecu.id);
+    }
+  }
   for (const auto& [id, heartbeat] : heartbeats_) {
-    if (std::ranges::find(vehicle_.ecus, id, &EcuConfig::id) == vehicle_.ecus.end()) {
+    if (std::ranges::find(vehicle_.ecus, std::optional{id}, &EcuConfig::id) == vehicle_.ecus.end()) {
       ids.push_back(id);
     }
   }
-  std::size_t longest_name = 0;
   for (const auto id : ids) {
     longest_name = std::max(longest_name, name_of(id, vehicle_).size());
   }
@@ -56,6 +61,11 @@ void VehicleStatus::print(std::ostream& out, TimePoint now) const {
     const auto& [state, time] = entry->second;
     out << to_string(state) << std::chrono::duration_cast<std::chrono::milliseconds>(now - time).count()
         << " ms ago\n";
+  }
+  for (const auto& ecu : vehicle_.ecus) {
+    if (!ecu.id) {
+      out << std::setw(name_width) << ecu.name << std::setw(state_width) << "unknown" << "has no id\n";
+    }
   }
   if (request_) {
     out << "Safe state requested: " << name_of(request_->ecu, vehicle_) << ' ' << to_string(request_->kind)

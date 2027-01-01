@@ -71,13 +71,14 @@ jobs:
     env:
       CXX: clang++-18
       ZEROMETAL_TEST_CAN_INTERFACE: vcan0
+      ZEROMETAL_TEST_ECU_INTERFACES: vcan1,vcan2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo scripts/install-deps.sh
       # Some runner kernels ship vcan in the base modules and have no "extra" package.
       - run: |
           sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "no extra modules package"
-      - run: sudo scripts/setup-vcan.sh
+      - run: for interface in vcan0 vcan1 vcan2; do sudo scripts/setup-vcan.sh "$interface"; done
       - run: cmake --workflow --preset asan-ubsan
       # The steps in the README of the example, for which it is a separate project that uses ZeroMetal.
       - working-directory: examples/custom-controller

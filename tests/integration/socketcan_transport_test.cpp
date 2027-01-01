@@ -125,8 +125,12 @@ TEST_F(SocketCanTransportTest, DeliversInSendOrder) {
   EXPECT_EQ(wait_for_frame(receiver), make_frame(2));
 }
 
-TEST_F(SocketCanTransportTest, IgnoresExtendedAndRemoteFrames) {
+TEST_F(SocketCanTransportTest, IgnoresOrCountsExtendedAndRemoteFrames) {
   SocketCanTransport receiver{interface()};
+  SocketCanTransport counter{interface(), SocketCanTransport::Timestamps::off,
+                             SocketCanTransport::UnsupportedFrames::count};
+  SocketCanTransport timed_counter{interface(), SocketCanTransport::Timestamps::on,
+                                   SocketCanTransport::UnsupportedFrames::count};
   const FileDescriptor raw_socket{::socket(PF_CAN, SOCK_RAW | SOCK_CLOEXEC, CAN_RAW)};
   ASSERT_GE(raw_socket.get(), 0);
   sockaddr_can address{};
@@ -142,6 +146,13 @@ TEST_F(SocketCanTransportTest, IgnoresExtendedAndRemoteFrames) {
   }
 
   EXPECT_EQ(wait_for_frame(receiver), make_frame(7));
+  EXPECT_EQ(receiver.unsupported_count(), 0);
+  EXPECT_EQ(wait_for_frame(counter), make_frame(7));
+  EXPECT_EQ(counter.unsupported_count(), 2);
+  const auto timed = timed_counter.receive_with_time();
+  ASSERT_TRUE(timed);
+  EXPECT_EQ(timed->frame, make_frame(7));
+  EXPECT_EQ(timed_counter.unsupported_count(), 2);
 }
 
 TEST_F(SocketCanTransportTest, ReportsWhenAFrameArrivedNotWhenItWasRead) {

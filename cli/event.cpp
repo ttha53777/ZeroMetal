@@ -35,7 +35,9 @@ class Describer {
   }
   void operator()(const EcuStarted& ecu) const {
     name("ecu_started");
-    add("id", static_cast<unsigned int>(ecu.id));
+    if (ecu.id) {
+      add("id", static_cast<unsigned int>(*ecu.id));
+    }
     add("program", ecu.program);
     add("process", ecu.process);
   }
@@ -66,6 +68,13 @@ class Describer {
     add("start_delay_us", to_json(timing.start_delay));
     add("duration_us", to_json(timing.duration));
   }
+  void operator()(const ForwardedFrames& frames) const {
+    name("frames_forwarded");
+    add("from_ecu", frames.from_ecu);
+    add("to_ecu", frames.to_ecu);
+    add("lost", frames.lost);
+    add("unsupported", frames.unsupported);
+  }
   void operator()(const DriverBraked& driver) const {
     name("driver_braked");
     add("speed_mm_per_s", driver.speed);
@@ -83,6 +92,10 @@ class Describer {
     add("check", result.check);
     add("passed", result.passed);
     add("detail", result.detail);
+  }
+  void operator()(const MachineStalled& stall) const {
+    name("machine_stalled");
+    add("duration_ms", std::chrono::duration_cast<std::chrono::milliseconds>(stall.duration).count());
   }
   void operator()(const RunEnded& run) const {
     name("run_ended");

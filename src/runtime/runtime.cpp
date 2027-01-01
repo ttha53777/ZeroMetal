@@ -1,5 +1,6 @@
 #include "zerometal/runtime.hpp"
 
+#include <fcntl.h>
 #include <sys/socket.h>
 
 #include <algorithm>
@@ -28,9 +29,15 @@ Runtime::Runtime(const std::vector<EcuProcessSpec>& ecus) {
     }
     FileDescriptor socket{ends[0]};
     const FileDescriptor ecu_socket{ends[1]};
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): the only way to open a file without buffering.
+    const FileDescriptor nothing{spec.has_messages ? -1 : ::open("/dev/null", O_RDONLY | O_CLOEXEC)};
+    if (!spec.has_messages && nothing.get() < 0) {
+      throw std::system_error{errno, std::system_category(), "Runtime: cannot open /dev/null"};
+    }
     ecus_.push_back({.name = spec.name,
                      .socket = std::move(socket),
-                     .process = ChildProcess{spec.executable, spec.arguments, ecu_socket.get()}});
+                     .process = ChildProcess{spec.executable, spec.arguments,
+                                             spec.has_messages ? ecu_socket.get() : nothing.get()}});
   }
 }
 

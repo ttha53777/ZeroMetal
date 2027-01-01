@@ -8,6 +8,8 @@
 #include <iomanip>
 #include <ostream>
 #include <sstream>
+#include <stdexcept>
+#include <thread>
 #include <utility>
 
 #include "vehicle.hpp"
@@ -37,11 +39,23 @@ std::string to_text(const DurationSummary& summary) {
   return text.str();
 }
 
+std::filesystem::path bundled_program(const std::string& name) {
+  return std::filesystem::read_symlink("/proc/self/exe").parent_path() / ("zerometal-" + name);
+}
+
+std::string path_of(const EcuConfig& ecu) {
+  if (!ecu.command.empty()) {
+    return ecu.command.front();
+  }
+  return ecu.controller.empty() ? ecu.program : bundled_program(ecu.controller).string();
+}
+
 std::vector<std::string> arguments_for(const EcuConfig& ecu, const BootOptions& options) {
+  if (!ecu.command.empty()) {
+    return {ecu.command.begin() + 1, ecu.command.end()};
+  }
   const auto& [vehicle, timeouts] = options.vehicle;
   std::vector<std::string> arguments{options.interface,
-                                     "--id",
-                                     to_text(ecu.id),
                                      "--name",
                                      ecu.name,
                                      "--startup-timeout",
@@ -50,10 +64,14 @@ std::vector<std::string> arguments_for(const EcuConfig& ecu, const BootOptions& 
                                      format_duration(timeouts.heartbeat),
                                      "--control-fd",
                                      std::to_string(Runtime::ecu_message_fd)};
+  if (ecu.id) {
+    arguments.insert(arguments.end(), {"--id", to_text(*ecu.id)});
+  }
   // The safety ECU watches every other one, and they watch it. A custom program is never the safety ECU.
   for (const auto& peer : vehicle) {
-    if ((ecu.controller == ecus::safety_controller) != (peer.controller == ecus::safety_controller)) {
-      arguments.insert(arguments.end(), {"--monitor", to_text(peer.id)});
+    if (peer.id &&
+        (ecu.controller == ecus::safety_controller) != (peer.controller == ecus::safety_controller)) {
+      arguments.insert(arguments.end(), {"--monitor", to_text(*peer.id)});
     }
   }
   if (!options.captures.empty()) {
@@ -97,21 +115,20 @@ std::string list_faults(const std::vector<Fault>& faults, Duration now) {
 Supervisor::Supervisor(const BootOptions& options, std::ostream& err)
     : err_{&err},
       ecus_{[&] {
-        const auto directory = std::filesystem::read_symlink("/proc/self/exe").parent_path();
         std::vector<Ecu> ecus;
         ecus.reserve(options.vehicle.ecus.size());
         for (const auto& ecu : options.vehicle.ecus) {
           ecus.push_back({.config = ecu,
-                          .executable = ecu.controller.empty()
-                                            ? ecu.program
-                                            : (directory / ("zerometal-" + ecu.controller)).string(),
+                          .executable = path_of(ecu),
                           .faults = faults_of(ecu.name, options.faults),
                           .exit = {},
                           .report = {},
-                          .timing = {}});
+                          .timing = {},
+                          .forwarded = {}});
         }
         return ecus;
       }()},
+      gateways_{gateways(options)},
       runtime_{processes(options)} {
   events_.push_back({.time = start_, .ecu = {}, .content = RunStarted{options.interface}});
   for (const auto& ecu : ecus_) {
@@ -126,7 +143,51 @@ Supervisor::Supervisor(const BootOptions& options, std::ostream& err)
   }
 }
 
-std::vector<EcuProcessSpec> Supervisor::processes(const BootOptions& options) const {
+std::vector<EcuProcessSpec> Supervisor::gateways(const BootOptions& options) const {
+  std::vector<EcuProcessSpec> result;
+  for (std::size_t i = 0; i < ecus_.size(); ++i) {
+    const auto& ecu = ecus_[i].config;
+    if (ecu.interface.empty()) {
+      continue;
+    }
+    // Different for each, so that a fault given to several ECUs does not hit the same frames of each.
+    std::vector<std::string> arguments{
+        ecu.interface, options.interface,     "--name",       ecu.name,
+        "--seed",      std::to_string(i + 1), "--control-fd", std::to_string(Runtime::ecu_message_fd)};
+    if (ecu.id) {
+      arguments.insert(arguments.end(), {"--id", to_text(*ecu.id)});
+    }
+    for (const auto& fault : ecus_[i].faults) {
+      if (fault.kind != FaultKind::crash) {
+        arguments.insert(arguments.end(), {"--fault", format_fault(fault)});
+      }
+    }
+    result.push_back({.name = ecu.name,
+                      .executable = bundled_program("gateway").string(),
+                      .arguments = std::move(arguments)});
+  }
+  return result;
+}
+
+void Supervisor::wait_for_gateways() {
+  constexpr std::chrono::seconds limit{2};
+  constexpr std::chrono::milliseconds poll_interval{1};
+  const auto deadline = std::chrono::steady_clock::now() + limit;
+  for (auto& ecu : ecus_) {
+    while (!ecu.config.interface.empty() && !ecu.forwarded) {
+      receive_reports(ecu, {});
+      // It has said itself what is wrong.
+      if (!gateways_.poll().empty() || std::chrono::steady_clock::now() >= deadline) {
+        throw std::runtime_error{"the gateway between " + ecu.config.interface +
+                                 " and the bus did not start"};
+      }
+      std::this_thread::sleep_for(poll_interval);
+    }
+  }
+}
+
+std::vector<EcuProcessSpec> Supervisor::processes(const BootOptions& options) {
+  wait_for_gateways();
   std::vector<EcuProcessSpec> result;
   result.reserve(ecus_.size());
   for (const auto& ecu : ecus_) {
@@ -135,12 +196,22 @@ std::vector<EcuProcessSpec> Supervisor::processes(const BootOptions& options) co
     }
     result.push_back({.name = ecu.config.name,
                       .executable = ecu.executable,
-                      .arguments = arguments_for(ecu.config, options)});
+                      .arguments = arguments_for(ecu.config, options),
+                      .has_messages = ecu.config.has_messages()});
   }
   return result;
 }
 
+void Supervisor::record_gateway_exits(const std::vector<EcuExit>& exits) {
+  for (const auto& [name, status] : exits) {
+    log(*err_, "the gateway of " + name + (status.signaled ? " was " : " ") + to_text(status) +
+                   ", so the run is not valid");
+    clean_ = false;
+  }
+}
+
 void Supervisor::update(Duration now) {
+  record_gateway_exits(gateways_.poll());
   const auto exits = runtime_.poll();
   for (const auto& exit : exits) {
     log(*err_, exit.name + (exit.status.signaled ? " was " : " ") + to_text(exit.status));
@@ -161,7 +232,8 @@ void Supervisor::update(Duration now) {
 }
 
 bool Supervisor::any_running() const {
-  return std::ranges::any_of(ecus_, [](const Ecu& ecu) { return !ecu.config.external && !ecu.exit; });
+  return std::ranges::all_of(ecus_, [](const Ecu& ecu) { return ecu.config.external; }) ||
+         std::ranges::any_of(ecus_, [](const Ecu& ecu) { return !ecu.config.external && !ecu.exit; });
 }
 
 std::optional<std::string> Supervisor::describe(std::string_view name, Duration now) const {
@@ -169,18 +241,28 @@ std::optional<std::string> Supervisor::describe(std::string_view name, Duration 
   if (ecu == ecus_.end()) {
     return std::nullopt;
   }
-  const auto& [config, executable, faults, crash_injected, exit, report, timing] = *ecu;
+  const auto& [config, executable, faults, crash_injected, exit, report, timing, forwarded] = *ecu;
   std::ostringstream text;
-  if (config.external) {
-    return "Id:                " + to_text(config.id) +
-           "\nProcess:           external, not started by boot\n";
+  text << "Id:                " << (config.id ? to_text(*config.id) : "none");
+  if (!config.external) {
+    text << "\nProgram:           " << executable;
   }
-  text << "Id:                " << to_text(config.id) << "\nProgram:           " << executable
-       << "\nProcess:           ";
-  if (exit) {
+  if (forwarded) {
+    text << "\nInterface:         " << config.interface << "\nFrames:            " << forwarded->from_ecu
+         << " from it, " << forwarded->to_ecu << " to it, " << forwarded->lost << " lost, "
+         << forwarded->unsupported << " not supported";
+  }
+  text << "\nProcess:           ";
+  if (config.external) {
+    text << "external, not started by boot";
+  } else if (exit) {
     text << to_text(*exit);
   } else {
     text << "running, " << runtime_.process_id(name);
+  }
+  if (!config.has_messages()) {
+    text << (forwarded ? "\nFaults:            " + list_faults(faults, now) : "") << '\n';
+    return text.str();
   }
   text << "\nMissed deadlines:  ";
   if (report) {
@@ -205,8 +287,8 @@ std::optional<std::string> Supervisor::inject(std::string_view name, Fault fault
   if (ecu == nullptr) {
     return "no ECU is called " + std::string{name};
   }
-  if (ecu->config.external) {
-    return ecu->config.name + " is external, so faults cannot be injected into it";
+  if (auto reason = reason_against(fault.kind, ecu->config)) {
+    return reason;
   }
   if (ecu->exit) {
     return ecu->config.name + " is not running";
@@ -215,7 +297,8 @@ std::optional<std::string> Supervisor::inject(std::string_view name, Fault fault
   fault.time = std::max<Duration>(now, std::chrono::milliseconds{1});
   if (fault.kind == FaultKind::crash) {
     crash(*ecu);
-  } else if (!runtime_.send(name, "fault " + format_fault(fault))) {
+  } else if (!(ecu->config.has_messages() ? runtime_ : gateways_)
+                  .send(name, "fault " + format_fault(fault))) {
     return ecu->config.name + " does not accept faults at the moment";
   }
   std::erase_if(ecu->faults,
@@ -228,21 +311,53 @@ bool Supervisor::shutdown() {
   constexpr std::chrono::seconds grace_period{1};
   const auto exits = runtime_.shutdown(grace_period);
   for (const auto& exit : exits) {
-    const bool stopped_cleanly = exit.status == ExitStatus{.signaled = false, .value = 0};
+    // A program that does not know ZeroMetal need not handle the signal that asks it to stop.
+    const bool stopped_cleanly = exit.status == ExitStatus{.signaled = false, .value = 0} ||
+                                 (!find(exit.name)->config.command.empty() &&
+                                  exit.status == ExitStatus{.signaled = true, .value = SIGTERM});
     if (!stopped_cleanly) {
       log(*err_, exit.name + (exit.status.signaled ? " was " : " ") + to_text(exit.status));
     }
     record(exit);
     clean_ = clean_ && (stopped_cleanly || crashed_on_purpose(*find(exit.name)));
   }
+  auto gateway_exits = gateways_.shutdown(grace_period);
+  std::erase_if(gateway_exits,
+                [](const EcuExit& exit) { return exit.status == ExitStatus{.signaled = false, .value = 0}; });
+  record_gateway_exits(gateway_exits);
   for (auto& ecu : ecus_) {
     receive_reports(ecu, {});
+    if (!evaluate_gateway(ecu)) {
+      clean_ = false;
+    }
   }
   for (const auto& exit : exits) {
     record_timing(*find(exit.name));
   }
   events_.push_back({.time = log_time_now(), .ecu = {}, .content = RunEnded{clean_}});
   return clean_;
+}
+
+bool Supervisor::evaluate_gateway(const Ecu& ecu) {
+  if (!ecu.forwarded) {
+    return true;
+  }
+  const auto& frames = *ecu.forwarded;
+  const auto& name = ecu.config.name;
+  events_.push_back({.time = log_time_now(), .ecu = name, .content = frames});
+  const auto reject = [&](const std::string& problem) { log(*err_, problem + ", so the run is not valid"); };
+  if (frames.lost > 0) {
+    reject("the gateway of " + name + " lost " + std::to_string(frames.lost) + " frames");
+  }
+  if (frames.unsupported > 0) {
+    reject(name + " sent " + std::to_string(frames.unsupported) +
+           " extended, remote or CAN FD frames, which are not supported");
+  }
+  const bool silent = frames.from_ecu == 0 && frames.unsupported == 0 && !ecu.config.command.empty();
+  if (silent) {
+    reject(name + " never sent a frame");
+  }
+  return frames.lost == 0 && frames.unsupported == 0 && !silent;
 }
 
 std::vector<Event> Supervisor::take_events() { return std::exchange(events_, {}); }
@@ -272,10 +387,11 @@ bool Supervisor::crashed_on_purpose(const Ecu& ecu) {
 
 void Supervisor::receive_reports(Ecu& ecu, Duration now) {
   const auto& name = ecu.config.name;
-  if (ecu.config.external) {
+  if (!ecu.config.has_messages() && ecu.config.interface.empty()) {
     return;  // There is no connection to it but the bus.
   }
-  for (auto message = runtime_.receive(name); message; message = runtime_.receive(name)) {
+  auto& source = ecu.config.has_messages() ? runtime_ : gateways_;
+  for (auto message = source.receive(name); message; message = source.receive(name)) {
     const auto report = parse_report(*message);
     if (!report) {
       continue;
@@ -295,6 +411,8 @@ void Supervisor::receive_reports(Ecu& ecu, Duration now) {
       ecu.report = {.missed_deadlines = missed->total, .time = now};
     } else if (const auto* const timing = std::get_if<CycleTiming>(&report->content)) {
       ecu.timing = *timing;
+    } else if (const auto* const forwarded = std::get_if<ForwardedFrames>(&report->content)) {
+      ecu.forwarded = *forwarded;
     }
   }
 }

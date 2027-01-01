@@ -1,6 +1,6 @@
 # 0006: A gateway per program, to test software that does not know ZeroMetal
 
-Status: accepted, not yet implemented
+Status: accepted. Of the [steps](#steps), the first is implemented.
 
 ## Context
 
