@@ -52,9 +52,10 @@ TEST(ParseConfig, ReadsEveryKey) {
   EXPECT_EQ(options.vehicle.timeouts.startup, 2s);
   EXPECT_EQ(options.vehicle.timeouts.heartbeat, 100ms);
   EXPECT_EQ(options.vehicle.timeouts.max_step, cli::built_in_vehicle().timeouts.max_step);
-  EXPECT_EQ(options.vehicle.ecus,
-            (std::vector{EcuConfig{.name = "rear_brakes", .id = EcuId{255}, .controller = "braking"},
-                         EcuConfig{.name = "monitor-1", .id = EcuId{9}, .controller = "safety"}}));
+  EXPECT_EQ(
+      options.vehicle.ecus,
+      (std::vector{EcuConfig{.name = "rear_brakes", .id = EcuId{255}, .controller = "braking", .program = ""},
+                   EcuConfig{.name = "monitor-1", .id = EcuId{9}, .controller = "safety", .program = ""}}));
   EXPECT_EQ(options.faults,
             (std::vector{
                 EcuFault{.ecu = "rear_brakes", .fault = {.kind = FaultKind::drop, .time = 1s, .percent = 30}},
@@ -99,6 +100,7 @@ TEST(ParseConfig, ExplainsWhatIsWrong) {
 TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
   const std::string one_safety =
       R"(ecus: must have exactly one ECU with the controller "safety", and at least one other)";
+  const std::string either = R"(ecus[1]: must have either "controller" or "program")";
   const std::string bad_id = "ecus[1].id: must be a whole number from 1 to 255";
   const std::string bad_name = "ecus[1].name: must be at most 32 letters, digits, '-' or '_'";
   const std::vector<std::pair<std::string, std::string>> cases{
@@ -107,7 +109,11 @@ TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
       {R"({"name": "a", "id": 2, "controller": "braking"})", one_safety},
       {safety + R"(, {"name": "a", "id": 2, "controller": "safety"})", one_safety},
       {safety + ", 2", "ecus[1]: must be an object"},
-      {safety + R"(, {"name": "a", "id": 2})", R"(ecus[1]: missing key "controller")"},
+      {safety + R"(, {"name": "a", "id": 2})", either},
+      {safety + R"(, {"name": "a", "id": 2, "controller": "braking", "program": "a"})", either},
+      {safety + R"(, {"name": "a", "id": 2, "program": ""})",
+       "ecus[1].program: must be a string that is not empty"},
+      {safety + R"(, {"id": 2, "controller": "braking"})", R"(ecus[1]: missing key "name")"},
       {safety + R"(, {"name": "a", "id": 2, "controller": "braking", "x": 1})",
        R"(ecus[1]: unknown key "x")"},
       {safety + R"(, {"name": "a", "id": 2, "controller": "steering"})",
@@ -166,7 +172,22 @@ TEST(LoadConfig, NamesTheFileInErrors) {
   std::filesystem::remove_all(directory);
 }
 
+TEST(LoadConfig, FindsProgramsRelativeToTheFile) {
+  const auto path = std::filesystem::path{::testing::TempDir()} / "zerometal_programs_test.json";
+  std::ofstream{path} << with_ecus(safety + R"(, {"name": "a", "id": 2, "program": "build/a"},
+                                                 {"name": "b", "id": 3, "program": "/opt/b"})");
+  const auto ecus = load_config(path.string()).vehicle.ecus;
+  std::filesystem::remove(path);
+
+  ASSERT_EQ(ecus.size(), 3U);
+  EXPECT_EQ(ecus[0].program, "");
+  EXPECT_EQ(ecus[1].controller, "");
+  EXPECT_EQ(ecus[1].program, (std::filesystem::path{::testing::TempDir()} / "build/a").string());
+  EXPECT_EQ(ecus[2].program, "/opt/b");
+}
+
 TEST(ExampleConfigs, AreValid) {
+  static_cast<void>(load_config(ZEROMETAL_CONFIGS "/../examples/custom-controller/vehicle.json"));
   std::size_t count = 0;
   for (const auto& entry : std::filesystem::directory_iterator{ZEROMETAL_CONFIGS}) {
     EXPECT_EQ(find_conflict(load_config(entry.path().string())), std::nullopt) << entry.path();

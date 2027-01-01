@@ -32,6 +32,13 @@ add_subdirectory(ecus)
 add_subdirectory(cli)
 add_subdirectory(benchmarks)
 
+# The example can also be built on its own, as a project that uses ZeroMetal.
+if(ZEROMETAL_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_subdirectory(examples/custom-controller)
+  target_link_libraries(speed-sensor PRIVATE zerometal_warnings)
+  zerometal_enable_static_analysis(speed-sensor)
+endif()
+
 if(ZEROMETAL_BUILD_TESTS)
   enable_testing()
   include(GoogleTest)

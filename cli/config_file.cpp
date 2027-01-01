@@ -129,10 +129,19 @@ std::vector<EcuConfig> read_ecus(const json& value) {
   std::vector<EcuConfig> result;
   for (const auto& entry : read_array(value, key)) {
     const auto where = key + "[" + std::to_string(result.size()) + "]";
-    check_object(entry, where, {"name", "id", "controller"});
+    check_object(entry, where, {"name", "id", "controller", "program"});
     EcuConfig ecu{.name = read_name(required(entry, where, "name"), where + ".name"),
                   .id = read_id(required(entry, where, "id"), where + ".id"),
-                  .controller = read_controller(required(entry, where, "controller"), where + ".controller")};
+                  .controller = {},
+                  .program = {}};
+    if (entry.contains("controller") == entry.contains("program")) {
+      fail(where, R"(must have either "controller" or "program")");
+    }
+    if (entry.contains("controller")) {
+      ecu.controller = read_controller(entry["controller"], where + ".controller");
+    } else {
+      ecu.program = read_string(entry["program"], where + ".program");
+    }
     if (std::ranges::find(result, ecu.name, &EcuConfig::name) != result.end()) {
       fail(where + ".name", "another ECU is already called " + quote(ecu.name));
     }
@@ -216,7 +225,14 @@ BootOptions load_config(const std::string& path) {
     throw ConfigError{path + ": is larger than 1 MiB"};
   }
   try {
-    return parse_config(text);
+    auto options = parse_config(text);
+    for (auto& ecu : options.vehicle.ecus) {
+      if (!ecu.program.empty()) {
+        // An absolute path replaces the directory.
+        ecu.program = (std::filesystem::path{path}.parent_path() / ecu.program).string();
+      }
+    }
+    return options;
   } catch (const ConfigError& error) {
     throw ConfigError{path + ": " + error.what()};
   }

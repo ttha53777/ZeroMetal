@@ -27,8 +27,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     PRIVATE ZEROMETAL_BRAKING_ECU="$<TARGET_FILE:zerometal-braking>"
             ZEROMETAL_PROPULSION_ECU="$<TARGET_FILE:zerometal-propulsion>"
             ZEROMETAL_SAFETY_ECU="$<TARGET_FILE:zerometal-safety>"
-            ZEROMETAL_CLI="$<TARGET_FILE:zerometal>")
-  add_dependencies(zerometal_socketcan_tests zerometal zerometal-braking zerometal-propulsion zerometal-safety)
+            ZEROMETAL_CLI="$<TARGET_FILE:zerometal>"
+            ZEROMETAL_SPEED_SENSOR="$<TARGET_FILE:speed-sensor>")
+  add_dependencies(zerometal_socketcan_tests speed-sensor zerometal zerometal-braking zerometal-propulsion
+                   zerometal-safety)
   target_include_directories(zerometal_socketcan_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
   zerometal_enable_static_analysis(zerometal_socketcan_tests)
 

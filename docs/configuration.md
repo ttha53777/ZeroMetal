@@ -34,19 +34,37 @@ Every key of the outer object is optional. What is left out has the same value a
 
 Times are strings with a whole number and a unit, `ms` or `s`.
 
-Each entry of `ecus` needs all of:
+Each entry of `ecus` needs a `name`, an `id` and either a `controller` or a `program`:
 
 | Key          | Value                                                                            |
 |--------------|----------------------------------------------------------------------------------|
 | `name`       | Identifies the ECU in faults and output: up to 32 letters, digits, `-` or `_`    |
 | `id`         | 1 to 255. Its heartbeats have the CAN identifier `0x100` + `id`                  |
-| `controller` | The program to run: `safety`, `braking` or `propulsion`                          |
+| `controller` | A bundled controller: `safety`, `braking` or `propulsion`                        |
+| `program`    | The path of a [custom program](#custom-programs), relative to the file           |
 
 Names and ids must be unique. Exactly one ECU has the controller `safety`, and there is at least one other.
 The safety ECU watches all the others, and each of them watches the safety ECU.
 
 A short heartbeat timeout detects a loss sooner but leaves less room for scheduling delays; see
 [measurements.md](measurements.md) for the jitter on one machine.
+
+## Custom programs
+
+[examples/custom-controller](../examples/custom-controller/README.md) has a complete one. The simplest way to
+write one is to implement `Controller` and call `ecu_main`, which does all of the following. A program that
+does not use them must:
+
+- accept `<can-interface>` followed by `--id`, `--name`, `--startup-timeout`, `--heartbeat-timeout`, one
+  `--monitor` per ECU it is to watch, and `--fault` for each frame fault;
+- send a heartbeat with its `id` more often than the heartbeat timeout, in the format given in the
+  [roadmap](roadmap.md#protocol-and-timing);
+- exit with status 0 on `SIGTERM`. It is killed if it has not ended after one second.
+
+It starts in the directory in which `boot` was run. Like the bundled ECUs, it is not restarted if it ends.
+`boot` runs the program with your permissions, so use only configuration files that you trust.
+
+A custom program cannot replace the safety ECU, and cannot be given further arguments.
 
 ## Options and errors
 

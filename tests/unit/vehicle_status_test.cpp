@@ -80,8 +80,8 @@ TEST(VehicleStatus, PrintsEveryEcuAndTheRequest) {
 
 TEST(VehicleStatus, UsesTheConfiguredVehicle) {
   cli::VehicleStatus vehicle{
-      {.ecus = {{.name = "s", .id = EcuId{7}, .controller = "safety"},
-                {.name = "a-rather-long-name", .id = EcuId{8}, .controller = "braking"}},
+      {.ecus = {{.name = "s", .id = EcuId{7}, .controller = "safety", .program = ""},
+                {.name = "a-rather-long-name", .id = EcuId{8}, .controller = "braking", .program = ""}},
        .timeouts = {.startup = 1s, .heartbeat = 200ms}}};
   hear(vehicle, EcuId{7}, EcuState::operational, start);
   hear(vehicle, EcuId{8}, EcuState::operational, start);

@@ -1,5 +1,5 @@
 # Build trees
-/build/
+build/
 CMakeUserPresets.json
 
 # Editors and tools

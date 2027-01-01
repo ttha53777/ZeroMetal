@@ -9,8 +9,8 @@ physical hardware. It is initially aimed at automotive electronic control units 
 processes on a virtual CAN bus and exchange heartbeats. When one is lost, the others enter a simulated
 safe state. `zerometal boot` runs them and `zerometal status` shows their state. `boot`
 can also inject faults: an ECU that crashes or falls silent, and frames that are lost, malformed or late. A
-[JSON file](docs/configuration.md) can describe a vehicle with other ECUs, timeouts and faults, built from
-the same three controllers. The braking and propulsion ECUs do not model an actuator. Timing on one virtual machine is reported in
+[JSON file](docs/configuration.md) can describe a vehicle with other ECUs, timeouts and faults, including
+[ECUs of your own](examples/custom-controller/README.md). The braking and propulsion ECUs do not model an actuator. Timing on one virtual machine is reported in
 [docs/measurements.md](docs/measurements.md). The [roadmap](docs/roadmap.md) describes what comes next.
 
 ## Problem

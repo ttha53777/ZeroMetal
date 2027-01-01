@@ -64,7 +64,7 @@ std::vector<EcuProcessSpec> vehicle_processes(const BootOptions& options) {
   const auto directory = std::filesystem::read_symlink("/proc/self/exe").parent_path();
   std::vector<EcuProcessSpec> processes;
   const auto& [vehicle, timeouts] = options.vehicle;
-  for (const auto& [name, id, controller] : vehicle) {
+  for (const auto& [name, id, controller, program] : vehicle) {
     std::vector<std::string> arguments{options.interface,
                                        "--id",
                                        to_text(id),
@@ -74,7 +74,7 @@ std::vector<EcuProcessSpec> vehicle_processes(const BootOptions& options) {
                                        format_duration(timeouts.startup),
                                        "--heartbeat-timeout",
                                        format_duration(timeouts.heartbeat)};
-    // The safety ECU watches every other one, and they watch it.
+    // The safety ECU watches every other one, and they watch it. A custom program is never the safety ECU.
     for (const auto& peer : vehicle) {
       if ((controller == ecus::safety_controller) != (peer.controller == ecus::safety_controller)) {
         arguments.insert(arguments.end(), {"--monitor", to_text(peer.id)});
@@ -85,9 +85,10 @@ std::vector<EcuProcessSpec> vehicle_processes(const BootOptions& options) {
         arguments.insert(arguments.end(), {"--fault", format_fault(fault)});
       }
     }
-    processes.push_back({.name = name,
-                         .executable = directory / ("zerometal-" + controller),
-                         .arguments = std::move(arguments)});
+    processes.push_back(
+        {.name = name,
+         .executable = program.empty() ? (directory / ("zerometal-" + controller)).string() : program,
+         .arguments = std::move(arguments)});
   }
   return processes;
 }

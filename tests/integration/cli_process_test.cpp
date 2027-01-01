@@ -16,6 +16,7 @@
 #include "can_bus_test.hpp"
 #include "cli.hpp"
 #include "zerometal/child_process.hpp"
+#include "zerometal/socketcan_transport.hpp"
 
 namespace {
 
@@ -175,6 +176,51 @@ TEST_F(ConfiguredVehicleTest, PassesTheTimeoutsToTheEcus) {
   EXPECT_EQ(wait_for_exit(boot), success);
   EXPECT_EQ(request(), std::nullopt);
   EXPECT_TRUE(in_state(EcuId{20}, EcuState::operational));
+}
+
+class CustomProgramTest : public ConfiguredVehicleTest {
+ protected:
+  void write_config_with(const std::string& program, const std::string& faults) const {
+    std::ofstream{path()} << R"({"interface": ")" << interface() << R"(", "faults": [)" << faults
+                          << R"(], "ecus": [
+      {"name": "monitor", "id": 20, "controller": "safety"},
+      {"name": "front", "id": 21, "controller": "braking"},
+      {"name": "sensor", "id": 22, "program": ")"
+                          << program << "\"}]}";
+  }
+};
+
+TEST_F(CustomProgramTest, TakesPartInTheVehicle) {
+  write_config_with(ZEROMETAL_SPEED_SENSOR, R"("mute:sensor@1s")");
+  SocketCanTransport bus{interface()};
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+  EXPECT_TRUE(observe_until([&] {
+    const auto frame = bus.receive();
+    return frame && frame->id() == 0x200;
+  }));
+
+  EXPECT_TRUE(observe_until([&] { return in_state(EcuId{21}, EcuState::safe_state); }));
+  EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::heartbeat_timeout, .ecu = EcuId{22}}));
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(CustomProgramTest, WatchesTheSafetyEcu) {
+  write_config_with(ZEROMETAL_SPEED_SENSOR, R"("crash:monitor@500ms")");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  ASSERT_TRUE(observe_all_in(EcuState::operational));
+
+  EXPECT_TRUE(observe_until([&] { return in_state(EcuId{22}, EcuState::safe_state); }));
+  EXPECT_EQ(request(), std::nullopt);
+  boot.signal(SIGINT);
+  EXPECT_EQ(wait_for_exit(boot), success);
+}
+
+TEST_F(CustomProgramTest, MissingProgramIsAnError) {
+  write_config_with("missing-program", "");
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
+  EXPECT_EQ(wait_for_exit(boot), failure);
 }
 
 class FrameFaultTest : public CliProcessTest, public ::testing::WithParamInterface<std::string> {};

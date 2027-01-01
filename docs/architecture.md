@@ -7,7 +7,8 @@ This describes the intended design. The table below shows what exists today.
 The runtime launches each ECU as its own executable and supervises it. A crash or memory error in
 one controller cannot corrupt another, and killing a process is a faithful stand-in for a controller
 losing power. Custom controllers are added by building another executable against the SDK, without
-changing the runtime. The command line cannot start them yet: it knows only the bundled ones.
+changing the runtime, and are added to a vehicle in its
+[configuration file](configuration.md#custom-programs).
 
 Controllers share nothing except the network. The runtime never passes health information to the
 safety ECU: the safety ECU learns of a failure the same way it would on a real bus, by not hearing
@@ -56,7 +57,8 @@ also the only user of the JSON library; the ECUs receive their configuration as 
 ## Command line
 
 `zerometal boot` starts the ECUs of the built-in vehicle, or of the one in a
-[configuration file](configuration.md). Their executables must be in the same directory as `zerometal`.
+[configuration file](configuration.md). The bundled executables must be in the
+same directory as `zerometal`.
 It runs in the foreground until Ctrl-C, `SIGTERM`, `--duration` or the end of every ECU. It reports an
 ECU that ends but keeps the others running. Its exit status is 0 only if every ECU ran until it was
 asked to stop and then stopped cleanly. An injected crash does not count as a failure, and entering the

@@ -20,4 +20,8 @@ for preset in asan-ubsan tsan tidy; do
   CXX=clang++-18 cmake --workflow --preset "${preset}"
 done
 
+# The example as a separate project that uses ZeroMetal.
+cmake -S examples/custom-controller -B build/check/example -G Ninja
+cmake --build build/check/example
+
 echo "All checks passed."

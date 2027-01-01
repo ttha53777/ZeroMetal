@@ -79,3 +79,9 @@ jobs:
           sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "no extra modules package"
       - run: sudo scripts/setup-vcan.sh
       - run: cmake --workflow --preset asan-ubsan
+      # The steps in the README of the example, for which it is a separate project that uses ZeroMetal.
+      - working-directory: examples/custom-controller
+        run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build
+          build/zerometal/bin/zerometal boot vehicle.json --duration 2s

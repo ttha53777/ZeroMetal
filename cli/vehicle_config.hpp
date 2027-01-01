@@ -11,7 +11,8 @@ namespace zerometal::cli {
 struct EcuConfig {
   std::string name;
   EcuId id;
-  std::string controller;  ///< The executable is called `zerometal-<controller>`.
+  std::string controller;  ///< A bundled one, whose executable is called `zerometal-<controller>`, or empty.
+  std::string program;     ///< Path to a custom executable if `controller` is empty.
 
   friend bool operator==(const EcuConfig&, const EcuConfig&) = default;
 };
