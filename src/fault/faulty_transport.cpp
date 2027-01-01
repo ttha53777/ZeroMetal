@@ -21,7 +21,8 @@ FaultyTransport::FaultyTransport(Transport& transport, std::uint32_t seed)
 void FaultyTransport::inject(const Fault& fault) {
   switch (fault.kind) {
     case FaultKind::crash:
-      throw std::invalid_argument{"FaultyTransport: cannot inject a crash"};
+    case FaultKind::overrun:
+      throw std::invalid_argument{"FaultyTransport: not a fault of the transport"};
     case FaultKind::mute:
       muted_ = true;
       break;

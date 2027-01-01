@@ -37,10 +37,10 @@ using ControllerFactory =
 /// Arguments: `<can-interface> [<option> <value>]...`. `--id <1-255>`, `--name <name>`,
 /// `--startup-timeout <duration>` and `--heartbeat-timeout <duration>` replace a value in `defaults`.
 /// `--monitor <1-255>` can be repeated, and together these replace the monitored ECUs. `--fault <fault>` can
-/// be repeated and takes the form accepted by parse_fault(), except a crash; it applies to outgoing frames
-/// without the controller noticing. Runs until SIGTERM or SIGINT, which take effect after the current cycle.
-/// Returns the exit status: 0 after a signal, 1 on a runtime error, 2 on wrong usage. Timing is best effort;
-/// missed deadlines are counted and reported on exit.
+/// be repeated and takes the form accepted by parse_fault(), except a crash; the controller is not told. Runs
+/// until SIGTERM or SIGINT, which take effect after the current cycle. Returns the exit status: 0 after a
+/// signal, 1 on a runtime error, 2 on wrong usage. Timing is best effort; missed deadlines are counted and
+/// reported on exit.
 [[nodiscard]] int ecu_main(int argc, char** argv, const EcuOptions& defaults,
                            const ControllerFactory& make_controller);
 

@@ -167,7 +167,7 @@ TEST_F(ConfiguredVehicleTest, LosingTheSafetyEcuPutsTheOthersInSafeState) {
 }
 
 TEST_F(ConfiguredVehicleTest, PassesTheTimeoutsToTheEcus) {
-  // With the default timeout of 60 ms, this delay leads to a safe state; see FrameFaultTest.
+  // With the default timeout of 60 ms, this delay leads to a safe state; see PersistentFaultTest.
   write_config(
       R"("duration": "1s", "timeouts": {"heartbeat": "600ms"}, "faults": ["delay:rear@300ms=200ms"])");
   ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
@@ -223,9 +223,9 @@ TEST_F(CustomProgramTest, MissingProgramIsAnError) {
   EXPECT_EQ(wait_for_exit(boot), failure);
 }
 
-class FrameFaultTest : public CliProcessTest, public ::testing::WithParamInterface<std::string> {};
+class PersistentFaultTest : public CliProcessTest, public ::testing::WithParamInterface<std::string> {};
 
-TEST_P(FrameFaultTest, LeadsToSafeState) {
+TEST_P(PersistentFaultTest, LeadsToSafeState) {
   // No duration: an ECU that starts late also injects its fault late, perhaps after the end of a short run.
   ChildProcess boot{ZEROMETAL_CLI, {"boot", "--interface", interface(), "--fault", GetParam()}};
   ASSERT_TRUE(observe_all_operational());
@@ -237,9 +237,13 @@ TEST_P(FrameFaultTest, LeadsToSafeState) {
   EXPECT_EQ(wait_for_exit(boot), success);
 }
 
-INSTANTIATE_TEST_SUITE_P(Cli, FrameFaultTest,
+INSTANTIATE_TEST_SUITE_P(Cli, PersistentFaultTest,
                          ::testing::Values("drop:braking@500ms=100%", "malform:braking@500ms=100%",
-                                           "delay:braking@500ms=200ms"),
-                         [](const auto& test) { return test.param.substr(0, test.param.find(':')); });
+                                           "delay:braking@500ms=200ms", "overrun:braking@500ms=100ms",
+                                           "overrun:braking@500ms=3600s"),
+                         [](const auto& test) {
+                           const auto kind = test.param.substr(0, test.param.find(':'));
+                           return test.param.ends_with("=3600s") ? "hang" : kind;
+                         });
 
 }  // namespace

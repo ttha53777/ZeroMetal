@@ -18,7 +18,8 @@ constexpr std::array kind_names{KindName{.kind = FaultKind::crash, .name = "cras
                                 KindName{.kind = FaultKind::mute, .name = "mute"},
                                 KindName{.kind = FaultKind::drop, .name = "drop"},
                                 KindName{.kind = FaultKind::malform, .name = "malform"},
-                                KindName{.kind = FaultKind::delay, .name = "delay"}};
+                                KindName{.kind = FaultKind::delay, .name = "delay"},
+                                KindName{.kind = FaultKind::overrun, .name = "overrun"}};
 
 /// Parses `1%` to `100%`.
 std::optional<std::uint32_t> parse_percent(std::string_view text) {
@@ -55,7 +56,7 @@ std::optional<Fault> parse_fault(std::string_view text) {
     if (kind == FaultKind::crash || kind == FaultKind::mute) {
       return has_value ? std::nullopt : std::optional{Fault{.kind = kind, .time = *time}};
     }
-    if (kind == FaultKind::delay) {
+    if (kind == FaultKind::delay || kind == FaultKind::overrun) {
       const auto delay = parse_duration(value);
       return delay ? std::optional{Fault{.kind = kind, .time = *time, .delay = *delay}} : std::nullopt;
     }
@@ -70,7 +71,7 @@ std::string format_fault(const Fault& fault) {
   text += "@" + format_duration(fault.time);
   if (fault.kind == FaultKind::drop || fault.kind == FaultKind::malform) {
     text += "=" + std::to_string(fault.percent) + "%";
-  } else if (fault.kind == FaultKind::delay) {
+  } else if (fault.kind == FaultKind::delay || fault.kind == FaultKind::overrun) {
     text += "=" + format_duration(fault.delay);
   }
   return text;

@@ -34,6 +34,7 @@ constexpr std::string_view usage =
     "                         drop:<ecu>@<time>=<percent>%     discard some of the frames\n"
     "                         malform:<ecu>@<time>=<percent>%  cut the last byte off some frames\n"
     "                         delay:<ecu>@<time>=<time>        send every frame this much later\n"
+    "                         overrun:<ecu>@<time>=<time>      make every control cycle longer\n"
     "  --version            Print the version and exit\n"
     "  --help               Print this message and exit\n";
 

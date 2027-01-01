@@ -94,8 +94,9 @@ end of the run. The option can be repeated, and faults of different kinds on one
 | `drop:<ecu>@<time>=<percent>%`    | Discards that share of the frames it sends, chosen at random  |
 | `malform:<ecu>@<time>=<percent>%` | Removes the last data byte from that share of the frames      |
 | `delay:<ecu>@<time>=<duration>`   | Sends every frame that much later, in the same order          |
+| `overrun:<ecu>@<time>=<duration>` | Makes every control cycle take that much longer               |
 
-All but `crash` affect only outgoing frames: the process keeps running and receiving. `ecu_main` wraps the
+Except for `crash` and `overrun`, faults affect only outgoing frames: the process keeps running and receiving. `ecu_main` wraps the
 SocketCAN transport in a decorator, `FaultyTransport`, so controller code is unaware of the fault. `boot`
 passes these faults to the ECU as `--fault` arguments, whose times count from the start of that process. An
 ECU that is slow to start therefore injects its fault later, and not at all if the run ends first.
@@ -108,6 +109,11 @@ still varies, because scheduling does.
 controller would detect. Up to 1024 delayed frames are held per ECU; beyond that the ECU sees a congested
 network. Frames still held when the ECU stops are lost.
 
+`overrun` adds the time at the end of each cycle, after the heartbeat, without using the processor, so the other
+ECUs are not slowed down. With the 10 ms control period a cycle then takes about as long as the overrun, or
+10 ms if that is longer. The ECU reads received frames, and sends frames held by a `delay`, only between
+cycles. An overrun longer than the run models a controller that hangs; it still stops when asked to.
+
 What the bundled ECUs notice follows from their 20 ms heartbeat period and default 60 ms timeout:
 
 - A single lost or malformed heartbeat is tolerated. Two in a row leave a gap of 60 ms, which may or may not
@@ -115,6 +121,14 @@ What the bundled ECUs notice follows from their 20 ms heartbeat period and defau
 - A delay is noticed only when it begins, if the gap it opens reaches the timeout. Depending on where the
   cycles of the two ECUs fall, that takes a delay of 30 to 50 ms. After that, late heartbeats arrive at the normal rate. Heartbeats carry no time, so a constant delay goes
   unnoticed.
+- An overrun is noticed only if it makes heartbeats too rare. They are sent every second cycle, so the timeout
+  is reached from cycles of about 30 ms. In 14 runs each on a virtual machine (Linux, ARM64, GCC release build),
+  overruns of 28 and 32 ms always led to a safe state, one of 25 ms in 7 runs and one of 22 ms in 3. With 12 and 18 ms
+  the ECU missed every deadline, and the vehicle entered the safe state no more often than without a fault
+  (at most once in 14 runs). The ECU
+  counts its missed deadlines and prints them on exit, but does not tell the others.
+- A slow ECU is itself slow to notice the loss of a peer, because each of its cycles counts for at most 15 ms
+  towards the timeout (see below): four cycles, however long they are.
 
 ## ECU SDK
 

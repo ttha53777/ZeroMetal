@@ -150,8 +150,10 @@ TEST_F(FaultyTransportTest, ReportsCongestionWhenTooManyFramesAreDelayed) {
   EXPECT_TRUE(transport().send(frame_with_id(2)));
 }
 
-TEST_F(FaultyTransportTest, RejectsCrash) {
+TEST_F(FaultyTransportTest, RejectsFaultsOfTheProcess) {
   EXPECT_THROW(transport().inject({.kind = FaultKind::crash, .time = {}}), std::invalid_argument);
+  EXPECT_THROW(transport().inject({.kind = FaultKind::overrun, .time = {}, .delay = 1ms}),
+               std::invalid_argument);
 }
 
 /// Accepts a limited number of frames.

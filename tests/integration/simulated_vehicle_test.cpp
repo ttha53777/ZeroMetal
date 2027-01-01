@@ -28,11 +28,14 @@ class Node {
       : bus_transport_{bus, 64}, controller_{std::move(controller)}, ecu_{id, *controller_, transport_, 2} {}
 
   void run_cycle(TimePoint now) {
-    if (running_) {
+    if (running_ && now >= busy_until_) {
+      busy_until_ = now + cycle_time_;
       static_cast<void>(transport_.advance(now));  // The simulated bus is never congested.
       ecu_.run_cycle(now);
     }
   }
+  /// Makes every cycle from now on take this long, instead of finishing before the next is due.
+  void slow_down(Duration cycle_time) { cycle_time_ = cycle_time; }
   void stop() { running_ = false; }
   void inject(const Fault& fault) { transport_.inject(fault); }
   [[nodiscard]] EcuState state() const { return ecu_.state(); }
@@ -43,6 +46,8 @@ class Node {
   std::unique_ptr<Controller> controller_;
   Ecu ecu_;
   bool running_ = true;
+  Duration cycle_time_{};
+  TimePoint busy_until_;
 };
 
 class Vehicle {
@@ -201,6 +206,36 @@ TEST(SimulatedVehicle, OnlyTheOnsetOfADelayIsNoticed) {
   const auto request = request_after_delay(40ms);
   ASSERT_TRUE(request.has_value());
   EXPECT_EQ(request->second.ecu, EcuId::braking);
+}
+
+TEST(SimulatedVehicle, MissedDeadlinesAreNoticedOnlyIfHeartbeatsBecomeTooRare) {
+  // One heartbeat every two cycles, so a gap of twice the cycle time.
+  const auto request_with_cycles_of = [](Duration cycle_time) {
+    Vehicle vehicle;
+    vehicle.run_for(1s);
+    vehicle.braking().slow_down(cycle_time);
+    vehicle.run_for(10s);
+    return vehicle.first_request();
+  };
+
+  EXPECT_EQ(request_with_cycles_of(20ms), std::nullopt);
+  const auto request = request_with_cycles_of(40ms);
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->second.ecu, EcuId::braking);
+}
+
+TEST(SimulatedVehicle, SlowEcuIsSlowToNoticeTheLossOfThePeerItWatches) {
+  Vehicle vehicle;
+  vehicle.run_for(1s);
+  vehicle.braking().slow_down(50ms);
+  vehicle.safety().stop();
+
+  // Each cycle counts for at most 15 ms towards the timeout of 60 ms, so it takes four.
+  vehicle.run_for(120ms);
+  EXPECT_EQ(vehicle.propulsion().state(), EcuState::safe_state);
+  EXPECT_EQ(vehicle.braking().state(), EcuState::operational);
+  vehicle.run_for(180ms);
+  EXPECT_EQ(vehicle.braking().state(), EcuState::safe_state);
 }
 
 TEST(SimulatedVehicle, EcuMissingAtStartupLeadsToSafeState) {

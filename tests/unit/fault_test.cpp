@@ -20,6 +20,7 @@ TEST(Fault, ParsesEveryKind) {
   EXPECT_EQ(parse_fault("drop@1s=1%"), (Fault{.kind = FaultKind::drop, .time = 1s, .percent = 1}));
   EXPECT_EQ(parse_fault("malform@1s=100%"), (Fault{.kind = FaultKind::malform, .time = 1s, .percent = 100}));
   EXPECT_EQ(parse_fault("delay@1s=50ms"), (Fault{.kind = FaultKind::delay, .time = 1s, .delay = 50ms}));
+  EXPECT_EQ(parse_fault("overrun@1s=5ms"), (Fault{.kind = FaultKind::overrun, .time = 1s, .delay = 5ms}));
 }
 
 TEST(Fault, RejectsEverythingElse) {
@@ -47,6 +48,8 @@ TEST(Fault, RejectsEverythingElse) {
                                       "delay@1s=0ms",
                                       "delay@1s=5%",
                                       "delay@1s=5ms=5ms",
+                                      "overrun@1s",
+                                      "overrun@1s=5%",
                                       "melt@1s",
                                       "Crash@1s"}) {
     EXPECT_EQ(parse_fault(text), std::nullopt) << text;
@@ -55,7 +58,7 @@ TEST(Fault, RejectsEverythingElse) {
 
 TEST(Fault, FormatIsInverseOfParse) {
   for (const std::string_view text :
-       {"crash@2s", "mute@500ms", "drop@1s=1%", "malform@1s=100%", "delay@1s=50ms"}) {
+       {"crash@2s", "mute@500ms", "drop@1s=1%", "malform@1s=100%", "delay@1s=50ms", "overrun@1s=5ms"}) {
     const auto fault = parse_fault(text);
     ASSERT_TRUE(fault.has_value()) << text;
     EXPECT_EQ(format_fault(*fault), text);

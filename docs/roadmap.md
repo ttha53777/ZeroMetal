@@ -1,7 +1,7 @@
 # Roadmap
 
-Milestone 1 is implemented. Of milestone 2, the frame faults, configuration files and custom
-controllers are implemented.
+Milestone 1 is implemented. Of milestone 2, the frame faults, configuration files, custom
+controllers and deadline violations are implemented.
 Milestone 3 is not started.
 
 ## Milestone 1: detect a lost controller
@@ -89,9 +89,10 @@ Results and method are in [measurements.md](measurements.md). Each reported with
 
 Done: delayed, dropped and malformed frames (see
 [architecture](architecture.md#fault-injection)); vehicle configuration files (see
-[configuration](configuration.md)); custom controllers by path, except for the safety ECU.
+[configuration](configuration.md)); custom controllers by path, except for the safety ECU; deadline
+violations, as the fault `overrun`.
 
-To do: stale sensor values, deadline violations,
+To do: stale sensor values,
 `inspect` and control of a running system.
 
 ## Milestone 3: observability and replay

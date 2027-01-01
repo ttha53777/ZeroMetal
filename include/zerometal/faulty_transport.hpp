@@ -27,7 +27,8 @@ class FaultyTransport final : public Transport {
   FaultyTransport(Transport& transport, std::uint32_t seed);
 
   /// Applies a fault from now on, replacing an earlier one of the same kind; `fault.time` is ignored.
-  /// Throws std::invalid_argument for a crash, which is not a fault of the transport.
+  /// Throws std::invalid_argument for a crash or an overrun, which are not faults of the
+  /// transport.
   void inject(const Fault& fault);
 
   /// Sets the current time, which must not decrease, and sends the delayed frames that are due. Returns

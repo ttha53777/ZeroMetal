@@ -111,6 +111,16 @@ std::optional<Arguments> parse(std::span<char* const> arguments, const EcuOption
   return result;
 }
 
+/// Spends `duration` as if the controller were still working, but without using the processor, so that
+/// only this ECU is slow. In steps, so that a request to stop takes effect.
+void overrun(Duration duration) {
+  constexpr Duration step = std::chrono::milliseconds{10};
+  const auto end = monotonic_now() + duration;
+  while (stop_requested == 0 && monotonic_now() < end) {
+    std::this_thread::sleep_until(std::min(end, monotonic_now() + step));
+  }
+}
+
 /// Sleeps until `time`, sending delayed frames when they are due.
 void sleep_until(TimePoint time, FaultyTransport& transport) {
   for (auto release = transport.next_release(); release && *release < time;
@@ -133,12 +143,17 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
   Ecu ecu{options.id, *controller, transport, options.cycles_per_heartbeat};
   PeriodicSchedule schedule{start, options.control_period};
 
+  Duration overrun_per_cycle{};
   auto next_fault = arguments.faults.begin();
   auto reported_state = ecu.state();
   while (stop_requested == 0) {
     const auto now = monotonic_now();
     for (; next_fault != arguments.faults.end() && now - start >= next_fault->time; ++next_fault) {
-      transport.inject(*next_fault);
+      if (next_fault->kind == FaultKind::overrun) {
+        overrun_per_cycle = next_fault->delay;
+      } else {
+        transport.inject(*next_fault);
+      }
       log(options.name, "injected fault " + format_fault(*next_fault));
     }
     // If the network is congested, the next cycle tries again.
@@ -148,6 +163,7 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
       reported_state = ecu.state();
       log(options.name, to_string(reported_state));
     }
+    overrun(overrun_per_cycle);
     sleep_until(schedule.next(monotonic_now()), transport);
   }
   log(options.name, "stopped, " + std::to_string(schedule.missed_deadlines()) + " missed deadlines, " +
