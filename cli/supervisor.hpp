@@ -10,6 +10,7 @@
 #include "boot_options.hpp"
 #include "event.hpp"
 #include "zerometal/clock.hpp"
+#include "zerometal/ecu_report.hpp"
 #include "zerometal/log_time.hpp"
 #include "zerometal/runtime.hpp"
 
@@ -53,6 +54,7 @@ class Supervisor {
     bool crash_injected = false;
     std::optional<ExitStatus> exit;
     std::optional<Report> report;
+    std::optional<CycleTiming> timing;  ///< The last that it reported.
   };
 
   [[nodiscard]] std::vector<EcuProcessSpec> processes(const BootOptions& options) const;
@@ -61,6 +63,9 @@ class Supervisor {
   void record(const EcuExit& exit);
   [[nodiscard]] static bool crashed_on_purpose(const Ecu& ecu);
   void receive_reports(Ecu& ecu, Duration now);
+
+  /// Adds the event with the timing of an ECU that has ended and whose reports have been received.
+  void record_timing(const Ecu& ecu);
 
   std::ostream* err_;
   std::vector<Ecu> ecus_;

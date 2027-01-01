@@ -8,6 +8,7 @@
 
 #include "zerometal/child_process.hpp"
 #include "zerometal/ecu_id.hpp"
+#include "zerometal/ecu_report.hpp"
 #include "zerometal/fault.hpp"
 #include "zerometal/log_time.hpp"
 #include "zerometal/protocol.hpp"
@@ -38,13 +39,13 @@ struct RunEnded {
   bool clean;  ///< Whether every ECU ran until it was asked to stop, or was crashed on purpose.
 };
 
-/// Something that happened in a run with `boot`. An EcuState was entered, a Fault took effect, and an
-/// ExitStatus is that of an ECU that ended.
+/// Something that happened in a run with `boot`. An EcuState was entered, a Fault took effect, an ExitStatus
+/// is that of an ECU that ended, and a CycleTiming is the last that it reported.
 struct Event {
   LogTime time;
   std::string ecu;  ///< The ECU concerned; for SafeStateRequested the one at fault; otherwise empty.
   std::variant<RunStarted, EcuStarted, EcuState, Fault, DeadlinesMissed, SafeStateRequested, ExitStatus,
-               RunEnded>
+               CycleTiming, RunEnded>
       content;
 };
 

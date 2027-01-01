@@ -38,6 +38,7 @@ only way it could find out on a real bus.
 - **Control of a live run** from another shell: `status`, `inspect`, `fault` and `shutdown`.
 - **Recordings** in the `candump` format, which can-utils can read and replay, and an event log as JSON Lines on the same
   clock.
+- **Timing** of every control cycle: how late it starts and how long it takes, as percentiles per ECU.
 
 ## How it works
 
@@ -86,8 +87,8 @@ On macOS, use the provided Linux VM: Docker Desktop has no CAN support, but can 
 
 ## Status and limits
 
-Early development. The fault injection, configuration, control, recording and event log described above work. Execution
-timing and deterministic replay of recordings are [next](docs/roadmap.md).
+Early development. Everything described above works. Deterministic replay of recordings is
+[next](docs/roadmap.md).
 
 - The bundled ECUs exchange heartbeats and enter a simulated safe state. They do not model brakes or motors.
 - Linux gives no hard real-time guarantee, and drivers, peripherals and electrical behaviour are not simulated. Testing

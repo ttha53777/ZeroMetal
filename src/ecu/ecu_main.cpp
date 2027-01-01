@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "zerometal/duration.hpp"
+#include "zerometal/duration_histogram.hpp"
 #include "zerometal/ecu.hpp"
 #include "zerometal/ecu_report.hpp"
 #include "zerometal/fault.hpp"
@@ -175,6 +176,21 @@ class Reporter {
     }
   }
 
+  /// Called in every cycle. Sends the timing at regular intervals.
+  void timing(const DurationHistogram& start_delay, const DurationHistogram& duration, TimePoint now) {
+    constexpr std::chrono::milliseconds interval{500};
+    if (!timing_sent_ || now - *timing_sent_ >= interval) {
+      timing_sent_ = now;
+      last_timing(start_delay, duration);
+    }
+  }
+
+  /// Sends the timing at once.
+  void last_timing(const DurationHistogram& start_delay, const DurationHistogram& duration) {
+    static_cast<void>(send(CycleTiming{
+        .cycles = duration.count(), .start_delay = start_delay.summary(), .duration = duration.summary()}));
+  }
+
  private:
   bool send(const decltype(EcuReport::content)& content) {
     return control_fd_ &&
@@ -184,6 +200,7 @@ class Reporter {
   std::optional<int> control_fd_;
   std::optional<TimePoint> sent_;  ///< When missed deadlines were last reported.
   std::uint64_t reported_ = 0;
+  std::optional<TimePoint> timing_sent_;
 };
 
 /// Applies faults to an ECU: those given at the start when they are due, and those received as messages.
@@ -265,8 +282,12 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
   FaultInjector faults{arguments, transport, reporter};
   auto reported_state = ecu.state();
   reporter.state(reported_state);
+  DurationHistogram start_delay;
+  DurationHistogram duration;
+  auto scheduled = start;
   while (stop_requested == 0) {
     const auto now = monotonic_now();
+    start_delay.add(now - scheduled);
     faults.update(now - start);
     reporter.missed_deadlines(schedule.missed_deadlines(), now);
     // If the network is congested, the next cycle tries again.
@@ -278,9 +299,14 @@ void run(const Arguments& arguments, const ControllerFactory& make_controller) {
       log(options.name, to_string(reported_state));
     }
     overrun(faults.overrun_per_cycle());
-    sleep_until(schedule.next(monotonic_now()), transport);
+    const auto end = monotonic_now();
+    duration.add(end - now);
+    reporter.timing(start_delay, duration, end);
+    scheduled = schedule.next(monotonic_now());
+    sleep_until(scheduled, transport);
   }
   reporter.last_missed_deadlines(schedule.missed_deadlines());
+  reporter.last_timing(start_delay, duration);
   log(options.name, "stopped, " + std::to_string(schedule.missed_deadlines()) + " missed deadlines, " +
                         std::to_string(transport.dropped_count()) + " dropped frames");
 }

@@ -20,6 +20,10 @@ std::string format_time(LogTime time) {
   return text.str();
 }
 
+ordered_json to_json(const DurationSummary& summary) {
+  return {{"p50", summary.p50.count()}, {"p99", summary.p99.count()}, {"max", summary.max.count()}};
+}
+
 /// Adds the name of an event and what is specific to it.
 class Describer {
  public:
@@ -55,6 +59,12 @@ class Describer {
   void operator()(const ExitStatus& exit) const {
     name("ecu_ended");
     add(exit.signaled ? "signal" : "status", exit.value);
+  }
+  void operator()(const CycleTiming& timing) const {
+    name("cycles_timed");
+    add("cycles", timing.cycles);
+    add("start_delay_us", to_json(timing.start_delay));
+    add("duration_us", to_json(timing.duration));
   }
   void operator()(const RunEnded& run) const {
     name("run_ended");

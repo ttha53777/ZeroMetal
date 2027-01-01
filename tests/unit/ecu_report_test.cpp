@@ -23,6 +23,11 @@ TEST(EcuReport, HasOneFormPerContent) {
       "1436509052249713 fault drop@2s=30%");
   EXPECT_EQ(format_report({.time = time, .content = MissedDeadlines{7}}),
             "1436509052249713 missed-deadlines 7");
+  EXPECT_EQ(format_report({.time = time,
+                           .content = CycleTiming{.cycles = 200,
+                                                  .start_delay = {.p50 = 1us, .p99 = 2us, .max = 3us},
+                                                  .duration = {.p50 = 4us, .p99 = 5us, .max = 6us}}}),
+            "1436509052249713 timing 200 1 2 3 4 5 6");
 }
 
 TEST(EcuReport, ParseIsInverseOfFormat) {
@@ -39,14 +44,40 @@ TEST(EcuReport, ParseIsInverseOfFormat) {
     const EcuReport report{.time = time, .content = MissedDeadlines{total}};
     EXPECT_EQ(parse_report(format_report(report)), report);
   }
+  const EcuReport timing{.time = time,
+                         .content = CycleTiming{.cycles = std::numeric_limits<std::uint64_t>::max(),
+                                                .start_delay = {.p50 = 0us, .p99 = 20us, .max = 4294967295us},
+                                                .duration = {.p50 = 7us, .p99 = 7us, .max = 8us}}};
+  EXPECT_EQ(parse_report(format_report(timing)), timing);
 }
 
 TEST(EcuReport, RejectsEverythingElse) {
-  for (const std::string_view text :
-       {"", "1", "1 ", "state operational", " state operational", "x state operational", "1 state",
-        "1 state broken", "1 state operational ", "1 fault mute", "1 fault melt@1s", "1 missed-deadlines",
-        "1 missed-deadlines ", "1 missed-deadlines -1", "1 missed-deadlines 1 ",
-        "1 missed-deadlines 18446744073709551616", "99999999999999999999 state operational"}) {
+  for (const std::string_view text : {"",
+                                      "1",
+                                      "1 ",
+                                      "state operational",
+                                      " state operational",
+                                      "x state operational",
+                                      "1 state",
+                                      "1 state broken",
+                                      "1 state operational ",
+                                      "1 fault mute",
+                                      "1 fault melt@1s",
+                                      "1 missed-deadlines",
+                                      "1 missed-deadlines ",
+                                      "1 missed-deadlines -1",
+                                      "1 missed-deadlines 1 ",
+                                      "1 missed-deadlines 18446744073709551616",
+                                      "99999999999999999999 state operational",
+                                      "1 timing",
+                                      "1 timing ",
+                                      "1 timing 200 1 2 3 4 5",
+                                      "1 timing 200 1 2 3 4 5 6 7",
+                                      "1 timing 200 1 2 3 4 5 6 ",
+                                      "1 timing 200  2 3 4 5 6",
+                                      "1 timing x 1 2 3 4 5 6",
+                                      "1 timing 200 1 2 3 4 5 -6",
+                                      "1 timing 200 1 2 3 4 5 4294967296"}) {
     EXPECT_EQ(parse_report(text), std::nullopt) << text;
   }
 }

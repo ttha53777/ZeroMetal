@@ -5,6 +5,7 @@
 #include <chrono>
 #include <csignal>
 #include <filesystem>
+#include <iomanip>
 #include <ostream>
 #include <sstream>
 #include <utility>
@@ -23,6 +24,17 @@ std::string to_text(EcuId id) { return std::to_string(static_cast<unsigned int>(
 
 std::string to_text(const ExitStatus& status) {
   return (status.signaled ? "ended by signal " : "exited with status ") + std::to_string(status.value);
+}
+
+/// Writes milliseconds, as the periods of ECUs are of that order.
+std::string to_text(const DurationSummary& summary) {
+  using Milliseconds = std::chrono::duration<double, std::milli>;
+  constexpr int decimals = 3;
+  std::ostringstream text;
+  text << std::fixed << std::setprecision(decimals) << "p50 " << Milliseconds{summary.p50}.count()
+       << " ms, p99 " << Milliseconds{summary.p99}.count() << " ms, max " << Milliseconds{summary.max}.count()
+       << " ms";
+  return text.str();
 }
 
 std::vector<std::string> arguments_for(const EcuConfig& ecu, const BootOptions& options) {
@@ -91,7 +103,8 @@ Supervisor::Supervisor(const BootOptions& options, std::ostream& err)
                                             : ecu.program,
                           .faults = faults_of(ecu.name, options.faults),
                           .exit = {},
-                          .report = {}});
+                          .report = {},
+                          .timing = {}});
         }
         return ecus;
       }()},
@@ -118,7 +131,8 @@ std::vector<EcuProcessSpec> Supervisor::processes(const BootOptions& options) co
 }
 
 void Supervisor::update(Duration now) {
-  for (const auto& exit : runtime_.poll()) {
+  const auto exits = runtime_.poll();
+  for (const auto& exit : exits) {
     log(*err_, exit.name + (exit.status.signaled ? " was " : " ") + to_text(exit.status));
     record(exit);
     clean_ = clean_ && crashed_on_purpose(*find(exit.name));
@@ -131,6 +145,9 @@ void Supervisor::update(Duration now) {
       crash(ecu);
     }
   }
+  for (const auto& exit : exits) {
+    record_timing(*find(exit.name));
+  }
 }
 
 bool Supervisor::any_running() const {
@@ -142,7 +159,7 @@ std::optional<std::string> Supervisor::describe(std::string_view name, Duration 
   if (ecu == ecus_.end()) {
     return std::nullopt;
   }
-  const auto& [config, executable, faults, crash_injected, exit, report] = *ecu;
+  const auto& [config, executable, faults, crash_injected, exit, report, timing] = *ecu;
   std::ostringstream text;
   text << "Id:                " << to_text(config.id) << "\nProgram:           " << executable
        << "\nProcess:           ";
@@ -155,6 +172,13 @@ std::optional<std::string> Supervisor::describe(std::string_view name, Duration 
   if (report) {
     const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - report->time);
     text << report->missed_deadlines << ", reported " << age.count() << " ms ago";
+  } else {
+    text << "not reported";
+  }
+  text << "\nCycles:            ";
+  if (timing) {
+    text << timing->cycles << "\nStart delay:       " << to_text(timing->start_delay)
+         << "\nDuration:          " << to_text(timing->duration);
   } else {
     text << "not reported";
   }
@@ -185,7 +209,8 @@ std::optional<std::string> Supervisor::inject(std::string_view name, Fault fault
 
 bool Supervisor::shutdown() {
   constexpr std::chrono::seconds grace_period{1};
-  for (const auto& exit : runtime_.shutdown(grace_period)) {
+  const auto exits = runtime_.shutdown(grace_period);
+  for (const auto& exit : exits) {
     const bool stopped_cleanly = exit.status == ExitStatus{.signaled = false, .value = 0};
     if (!stopped_cleanly) {
       log(*err_, exit.name + (exit.status.signaled ? " was " : " ") + to_text(exit.status));
@@ -195,6 +220,9 @@ bool Supervisor::shutdown() {
   }
   for (auto& ecu : ecus_) {
     receive_reports(ecu, {});
+  }
+  for (const auto& exit : exits) {
+    record_timing(*find(exit.name));
   }
   events_.push_back({.time = log_time_now(), .ecu = {}, .content = RunEnded{clean_}});
   return clean_;
@@ -245,7 +273,15 @@ void Supervisor::receive_reports(Ecu& ecu, Duration now) {
              .content = DeadlinesMissed{.count = missed->total - before, .total = missed->total}});
       }
       ecu.report = {.missed_deadlines = missed->total, .time = now};
+    } else if (const auto* const timing = std::get_if<CycleTiming>(&report->content)) {
+      ecu.timing = *timing;
     }
+  }
+}
+
+void Supervisor::record_timing(const Ecu& ecu) {
+  if (ecu.timing) {
+    events_.push_back({.time = log_time_now(), .ecu = ecu.config.name, .content = *ecu.timing});
   }
 }
 

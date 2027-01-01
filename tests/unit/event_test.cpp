@@ -40,6 +40,13 @@ TEST(FormatEvent, HasOneFormPerEvent) {
   EXPECT_EQ(
       format_event({.time = time, .ecu = "braking", .content = ExitStatus{.signaled = false, .value = 1}}),
       R"({"time":1436509052.249713,"event":"ecu_ended","ecu":"braking","status":1})");
+  EXPECT_EQ(format_event({.time = time,
+                          .ecu = "braking",
+                          .content = CycleTiming{.cycles = 200,
+                                                 .start_delay = {.p50 = 1us, .p99 = 2us, .max = 3us},
+                                                 .duration = {.p50 = 4us, .p99 = 5us, .max = 6us}}}),
+            R"({"time":1436509052.249713,"event":"cycles_timed","ecu":"braking","cycles":200,)"
+            R"("start_delay_us":{"p50":1,"p99":2,"max":3},"duration_us":{"p50":4,"p99":5,"max":6}})");
   EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::RunEnded{false}}),
             R"({"time":1436509052.249713,"event":"run_ended","clean":false})");
 }

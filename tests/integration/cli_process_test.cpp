@@ -176,7 +176,21 @@ TEST_F(CliProcessTest, InspectShowsDeadlinesThatNobodyElseNotices) {
     }
     return missed;
   };
+  const auto median_duration = [&](std::string_view ecu) {
+    const std::string label = "Duration:          p50 ";
+    const auto text = control({"inspect", ecu}).out;
+    const auto position = text.find(label);
+    double milliseconds = -1;
+    EXPECT_NE(position, std::string::npos) << text;
+    if (position != std::string::npos) {
+      std::istringstream{text.substr(position + label.size())} >> milliseconds;
+    }
+    return milliseconds;
+  };
   EXPECT_TRUE(observe_until([&] { return missed_deadlines() >= 100; }));
+  // Most cycles now take at least as long as the fault. The safety ECU is not slowed down.
+  EXPECT_GE(median_duration("braking"), 12.0);
+  EXPECT_LT(median_duration("safety"), 5.0);
 
   EXPECT_EQ(control({"shutdown"}).status, cli::exit_success);
   EXPECT_EQ(wait_for_exit(boot), success);
@@ -266,6 +280,15 @@ TEST_F(CliProcessTest, LogsEvents) {
   EXPECT_LT(request, safe_state);
   EXPECT_LT(safe_state, stopped);
   EXPECT_EQ(position({{"event", "run_ended"}, {"clean", true}}), std::ssize(events) - 1);
+
+  // Every ECU has one, also the one that was killed.
+  for (const std::string ecu : {"safety", "braking", "propulsion"}) {
+    const auto& timing =
+        events[static_cast<std::size_t>(position({{"event", "cycles_timed"}, {"ecu", ecu}}))];
+    EXPECT_GT(timing.at("cycles"), 0) << ecu;
+    EXPECT_LE(timing.at("duration_us").at("p50"), timing.at("duration_us").at("max")) << ecu;
+  }
+  EXPECT_LT(ended, position({{"event", "cycles_timed"}, {"ecu", "braking"}}));
 
   // Each event counts the deadlines missed since the one before.
   position({{"event", "fault_injected"}, {"ecu", "propulsion"}, {"fault", "overrun=12ms"}});

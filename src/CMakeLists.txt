@@ -46,6 +46,15 @@ target_link_libraries(
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_safety)
 
+add_library(zerometal_observability observability/duration_histogram.cpp)
+add_library(zerometal::observability ALIAS zerometal_observability)
+
+target_link_libraries(
+  zerometal_observability
+  PUBLIC zerometal::core
+  PRIVATE zerometal_warnings)
+zerometal_enable_static_analysis(zerometal_observability)
+
 add_library(zerometal_ecu ecu/ecu.cpp ecu/ecu_report.cpp ecu/periodic_schedule.cpp ecu/protocol.cpp)
 add_library(zerometal::ecu ALIAS zerometal_ecu)
 
@@ -54,7 +63,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 target_link_libraries(
   zerometal_ecu
-  PUBLIC zerometal::fault zerometal::transport
+  PUBLIC zerometal::fault zerometal::observability zerometal::transport
   PRIVATE zerometal_warnings)
 zerometal_enable_static_analysis(zerometal_ecu)
 

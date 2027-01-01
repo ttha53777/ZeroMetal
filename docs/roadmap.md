@@ -1,7 +1,7 @@
 # Roadmap
 
-Milestones 1 and 2 are implemented. Of milestone 3, recording and tracing of frames
-and the event log are implemented.
+Milestones 1 and 2 are implemented. Of milestone 3, everything but deterministic
+replay is implemented.
 
 ## Milestone 1: detect a lost controller
 
@@ -99,6 +99,7 @@ violations, as the fault `overrun`; stale values (see [architecture](architectur
 ## Milestone 3: observability and replay
 
 Done: recording and tracing of frames (see [architecture](architecture.md#recording-and-tracing)); structured
-event log (see [architecture](architecture.md#event-log)).
+event log (see [architecture](architecture.md#event-log)); execution timing (see
+[architecture](architecture.md#execution-timing)).
 
-To do: execution timing and deterministic replay.
+To do: deterministic replay.

@@ -31,7 +31,7 @@ not restart an ECU that ends.
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
 | Fault         | `src/fault`          | Fault descriptions; transport decorator that injects communication faults | Implemented |
-| Observability | `src/observability`  | Execution timing | Planned; recording, tracing and the event log are in `cli`, `src/transport` and `src/ecu` |
+| Observability | `src/observability`  | Percentiles of cycle times in fixed memory | Implemented; recording, tracing and the event log are in `cli`, `src/transport` and `src/ecu` |
 
 Directories are created when their first code lands.
 
@@ -79,7 +79,7 @@ commands started at the same moment can still miss each other; use an interface 
 
 | Command                          | Effect                                                                    |
 |----------------------------------|---------------------------------------------------------------------------|
-| `zerometal inspect <ecu>`        | Prints the process of the ECU, its missed deadlines and its faults        |
+| `zerometal inspect <ecu>`        | Prints the process of the ECU, its missed deadlines, [cycle times](#execution-timing) and faults |
 | `zerometal fault <ecu> <fault>`  | Injects a fault at once, written as below but without a time: `drop=30%`  |
 | `zerometal shutdown`             | Stops the vehicle, and returns when every ECU has stopped                 |
 
@@ -93,7 +93,7 @@ tested. If the socket cannot be created, `boot` says so and runs without it. The
 killed is replaced by the next one.
 
 Between `boot` and each ECU there is another socket, which is the ECU's standard input. Faults travel one way,
-and the other way the ECU reports what happens in it and how many deadlines it has missed, the latter at least
+and the other way the ECU reports what happens in it and how many deadlines it has missed and how long its cycles take, the last two at least
 about twice a second. This is for the person
 running the test only: `boot` does not pass it on to other ECUs. An ECU reads the socket once per cycle, so one that
 hangs does not take on new faults, except for `crash`. A success of `zerometal fault` means that the fault was
@@ -159,9 +159,10 @@ have the name of an ECU, `ecu`.
 | `deadlines_missed`     | `count`, `total`   | `count` more since the last such event, `total` since the start |
 | `safe_state_requested` | `cause`            | `ecu` is the one at fault. The time is that of the frame on the bus |
 | `ecu_ended`            | `signal` or `status` | The process ended. The time is when `boot` noticed            |
+| `cycles_timed`         | `cycles`, `start_delay_us`, `duration_us` | The [timing](#execution-timing) of an ECU that ended, as it last reported it. Follows `ecu_ended` |
 | `run_ended`            | `clean`            | `true` if every ECU ran until it was asked to stop, or was crashed on purpose |
 
-State changes, missed deadlines and every fault but `crash` are reported by the ECU itself, with the time at which
+State changes, missed deadlines, timing and every fault but `crash` are reported by the ECU itself, with the time at which
 they happened there, over the socket described under [Control](#control). An ECU reports missed deadlines at most ten
 times a second, so the time of `deadlines_missed` can be up to 100 ms after the last of them. What an ECU wanted to
 report while it was killed is lost, as is what it reports while `boot` does not run for so long that the socket is
@@ -173,6 +174,28 @@ order matters. A file without `run_ended` is from a run in which `boot` was kill
 
 As with a recording, an existing file is never overwritten, and if writing fails the run continues without the log and
 `boot` exits with status 1.
+
+## Execution timing
+
+Each ECU measures every control cycle and reports the 50th and 99th percentile and the maximum since its start.
+`zerometal inspect` shows them for a running vehicle, and the event log has them for each ECU once it has ended:
+
+```
+Cycles:            354
+Start delay:       p50 1.343 ms, p99 2.943 ms, max 13.448 ms
+Duration:          p50 0.018 ms, p99 0.143 ms, max 0.293 ms
+```
+
+- **Start delay** is how late a cycle started. After an overrun it counts from the latest start time that had passed,
+  because those before it are skipped and appear as missed deadlines.
+- **Duration** is the time from the start of a cycle until its work was done: reading frames, control and sending, plus the
+  time added by the fault `overrun`. It is elapsed time, so it includes time in which the ECU was ready but another
+  process had the processor. It does not include the measurement and reporting themselves, or sending frames held by a
+  `delay` fault between cycles.
+
+Percentiles come from a histogram of fixed size, so that an ECU can run for any time without using more memory. They
+are up to 1/16 too high, never too low; the maximum is exact. An ECU reports about twice a second, so the numbers for one
+that was killed can lack its last half second. They describe this machine, not an ECU on real hardware.
 
 ## Transport
 

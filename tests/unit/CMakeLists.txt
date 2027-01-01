@@ -5,6 +5,7 @@ add_executable(
   can_log_test.cpp
   cli_test.cpp
   config_file_test.cpp
+  duration_histogram_test.cpp
   duration_test.cpp
   ecu_report_test.cpp
   ecu_test.cpp
