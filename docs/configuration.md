@@ -33,6 +33,7 @@ Every key of the outer object is optional. What is left out has the same value a
 | `timeouts.startup`   | Time allowed from the start of an ECU until it has heard its peers    | `500ms`  |
 | `timeouts.heartbeat` | Silence after which a peer counts as lost; more than the 20 ms between heartbeats | `60ms` |
 | `duration`           | `boot` stops after this long                                          | until interrupted |
+| `send`               | Frames to put on the bus, see [below](#sending-frames)               | none     |
 | `faults`             | Faults to inject, written as for [`--fault`](architecture.md#fault-injection) | none |
 | `checks`             | What must be true of the run, see [below](#checks)                    | none     |
 
@@ -59,16 +60,19 @@ A short heartbeat timeout detects a loss sooner but leaves less room for schedul
 
 ## Checks
 
-A check turns a run into a test: `boot` exits with status 1 if one fails.
+A check turns a run into a test: `boot` exits with status 1 if one fails, or 3 if that is [inconclusive](#inconclusive-runs).
 
 | Check                         | Passes if                                                                |
 |-------------------------------|--------------------------------------------------------------------------|
 | `safe-state-within=<time>`    | Every ECU entered its safe state at most this long after the first fault |
 | `stops-within=<distance>`     | The vehicle stopped at most this far from where the driver began to brake |
 | `stays-operational`           | Every ECU became operational, and none entered its safe state or ended   |
+| `frame-within=<pattern>@<time>` | A matching frame appeared on the bus at most this long after the first fault, and none before it |
+| `no-frame=<pattern>`          | No matching frame appeared on the bus in the whole run                   |
 
-`zerometal boot --check <check>` adds one to those in the file. Each kind can be given once, and
-`safe-state-within` and `stays-operational` exclude each other. A distance is in metres with up to three decimals, such
+`zerometal boot --check <check>` adds one to those in the file. Each of the first three
+can be given once, and `safe-state-within` and `stays-operational` exclude each other. Those of frames can be given once for every
+pattern. A distance is in metres with up to three decimals, such
 as `12.5m`.
 
 - `safe-state-within` fails if no fault was injected, or if an ECU entered its safe state before the first fault, as
@@ -80,8 +84,29 @@ as `12.5m`.
 - States come from the reports of the ECUs, which `ecu_main` sends. A [custom program](#custom-programs) that does not
   use it reports none, so both checks of states fail.
 
+A pattern is an identifier with three hexadecimal digits, and optionally the first bytes of the data: `081#3081` matches
+`081#3081111B`, and `081` every frame with this identifier.
+
+- They are about the bus, so about what is left after faults, whoever sent it, `boot` included.
+- `frame-within` fails if no fault was injected. Its time counts from the fault, and not from the last frame before it.
+- `no-frame` also passes if the program does not work at all. Pair it with a scenario in which the frame has to appear, as the
+  [CANopen example](../examples/canopen/README.md) does.
+- Both fail if `boot` was too slow to see every frame.
+
 The checks are evaluated when the run ends, before the ECUs are stopped. `boot` prints each result with what it
 observed, and the [event log](architecture.md#event-log) has them as `check_evaluated`.
+
+### Inconclusive runs
+
+Sometimes the machine is to blame. The exit status is then 3 instead of 1, and a job can repeat the run:
+
+- **It stalled.** `boot` ran more than 50 ms late at some time, and the ECUs probably did too. A check that fails is inconclusive, and
+  one that passes still passes.
+- **Its clock was set,** by more than 3 ms at once, as happens in virtual machines. Times are measured with this clock, so
+  `frame-within` and `safe-state-within` are inconclusive, also if they seem to pass.
+
+A run that failed for another reason, or in another check, still has status 1. This can excuse a real failure, but it does not turn
+one into a pass. It does not notice a stall of a single program.
 
 ### In continuous integration
 
@@ -92,6 +117,8 @@ A GitHub Actions job on `ubuntu-24.04` can run a scenario once ZeroMetal is buil
 - run: sudo scripts/setup-vcan.sh
 - run: build/Linux/release/bin/zerometal boot configs/split-brakes.json --events run.jsonl
 ```
+
+[test.sh](../examples/canopen/test.sh) of the CANopen example repeats inconclusive runs.
 
 Shared machines pause. A pause longer than the heartbeat timeout can look like a lost ECU, and one that is shorter
 still adds to every measured time. Choose limits with room for that, use a longer `timeouts.heartbeat` if the scenario allows
@@ -130,12 +157,16 @@ nodes of [CANopenLinux](https://github.com/CANopenNode/CANopenLinux), the second
     { "name": "monitor", "interface": "vcan1", "command": ["canopend", "vcan1", "-i", "1", "-s", "monitor-"] },
     { "name": "drive",   "interface": "vcan2", "command": ["canopend", "vcan2", "-i", "2", "-s", "drive-"] }
   ],
+  "send": ["601#23161001FA000200@500ms", "602#2B17100064000000@500ms"],
   "duration": "5s",
-  "faults": ["mute:drive@2s"]
+  "faults": ["mute:drive@2s"],
+  "checks": ["frame-within=081#3081@400ms"]
 }
 ```
 
-Each has a CAN interface of its own, which the program must be told in its arguments unless it knows it. Create them first, with
+The [CANopen example](../examples/canopen/README.md) explains the frames and has more scenarios.
+
+Each program has a CAN interface of its own, which the program must be told in its arguments unless it knows it. Create them first, with
 `sudo scripts/setup-vcan.sh vcan1` and so on. `boot` starts a gateway for each, which forwards everything between that interface
 and the bus, here `vcan0`. Recordings, `trace` and the other ECUs see the bus. To see what a program itself sends, before
 faults, use `zerometal trace --interface vcan1`.
@@ -155,7 +186,13 @@ The run fails, whatever the checks say, if it cannot be trusted:
 - The program sent extended, remote or CAN FD frames. They are not supported and are not forwarded.
 - The program never sent a frame.
 
-There are no checks on the frames of such programs yet. Look at a recording, or at the exit status of a program.
+### Sending frames
+
+Some programs have to be configured over the bus. Each entry of `send`, and `zerometal boot --send`, puts one frame on the bus at
+a time after the start, in the notation of can-utils: `601#2B17100064000000@500ms`. Those with the same time are sent in the order
+given, up to 10 ms late.
+
+Answers are not awaited, so leave the program time to start. If it was not ready, a check that expects a reaction fails.
 
 ## External ECUs
 
@@ -195,8 +232,8 @@ only a bench setup, never the network of a vehicle that can move.
 
 ## Options and errors
 
-`--interface` and `--duration` take precedence over the file. `--fault` and `--check` add to the
-faults and checks in the file.
+`--interface` and `--duration` take precedence over the file. `--fault`, `--send` and `--check` add to the
+faults, frames and checks in the file.
 
 A file with a mistake is rejected before anything starts, with exit status 2 and a message that says where
 it is. Unknown and repeated keys are mistakes. Standard JSON has no comments, and none are accepted.

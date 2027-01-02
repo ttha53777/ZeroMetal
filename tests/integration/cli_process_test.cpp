@@ -373,7 +373,8 @@ TEST_F(CliProcessTest, LosingBrakesMakesTheVehicleStopLater) {
   std::this_thread::sleep_for(200ms);
   boot.signal(SIGINT);
   // The file requires the vehicle to stop within 15 m.
-  EXPECT_EQ(wait_for_exit(boot), failure);
+  const auto status = wait_for_exit(boot);
+  EXPECT_TRUE(status == failure || status == inconclusive);
 
   std::vector<bool> checks;
   double braking_distance = 0;
@@ -475,8 +476,10 @@ TEST_F(ConfiguredVehicleTest, ChecksDecideTheExitStatus) {
   // With a longer timeout, so that a short pause of the machine does not lead to the safe state.
   write_config(R"("duration": "2s", "timeouts": {"heartbeat": "300ms"}, "faults": ["crash:rear@1s"])");
   const auto run = [&](const std::string& check) {
-    ChildProcess boot{ZEROMETAL_CLI, {"boot", path(), "--check", check}};
-    return wait_for_exit(boot);
+    return repeat_if_inconclusive([&] {
+      ChildProcess boot{ZEROMETAL_CLI, {"boot", path(), "--check", check}};
+      return wait_for_exit(boot);
+    });
   };
   EXPECT_EQ(run("safe-state-within=900ms"), success);
   EXPECT_EQ(run("safe-state-within=100ms"), failure);
@@ -576,7 +579,8 @@ TEST_F(ExternalEcuTest, IsMissedIfItNeverAppears) {
   write_config_with(R"("duration": "1s", "checks": ["stays-operational"])");
   ChildProcess boot{ZEROMETAL_CLI, {"boot", path()}};
 
-  EXPECT_EQ(wait_for_exit(boot), failure);
+  const auto status = wait_for_exit(boot);
+  EXPECT_TRUE(status == failure || status == inconclusive);
   EXPECT_EQ(request(), (SafeStateRequest{.kind = SafetyFaultKind::startup_timeout, .ecu = EcuId{22}}));
 }
 

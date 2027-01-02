@@ -5,6 +5,9 @@
 #include <nlohmann/json.hpp>
 #include <sstream>
 
+#include "checks.hpp"
+#include "zerometal/can_log.hpp"
+
 namespace zerometal::cli {
 namespace {
 
@@ -87,15 +90,35 @@ class Describer {
       add("braking_distance_mm", *vehicle.braking_distance);
     }
   }
+  void operator()(const FrameSent& sent) const {
+    name("frame_sent");
+    add("frame", format_frame(sent.frame));
+  }
+  void operator()(const FrameMatched& match) const {
+    name("frame_matched");
+    add("pattern", format_pattern(match.pattern));
+    add("frame", format_frame(match.frame));
+  }
+  void operator()(const FramesMissed& missed) const {
+    name("frames_missed");
+    add("count", missed.count);
+  }
   void operator()(const CheckEvaluated& result) const {
     name("check_evaluated");
     add("check", result.check);
     add("passed", result.passed);
+    if (result.inconclusive) {
+      add("inconclusive", true);
+    }
     add("detail", result.detail);
   }
   void operator()(const MachineStalled& stall) const {
     name("machine_stalled");
     add("duration_ms", std::chrono::duration_cast<std::chrono::milliseconds>(stall.duration).count());
+  }
+  void operator()(const ClockChanged& clock) const {
+    name("clock_changed");
+    add("change_ms", std::chrono::duration_cast<std::chrono::milliseconds>(clock.change).count());
   }
   void operator()(const RunEnded& run) const {
     name("run_ended");

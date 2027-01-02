@@ -63,7 +63,8 @@ same directory as `zerometal`.
 It runs in the foreground until Ctrl-C, `SIGTERM`, `--duration` or the end of every ECU. It reports an
 ECU that ends but keeps the others running. Its exit status is 0 only if every ECU ran until it was
 asked to stop and then stopped cleanly. An injected crash does not count as a failure, and entering the
-safe state does not affect it. [Checks](configuration.md#checks) make the exit status depend on how the vehicle reacted.
+safe state does not affect it. [Checks](configuration.md#checks) make the exit status depend on how the vehicle reacted:
+1 if one failed, or 3 if the run is [inconclusive](configuration.md#inconclusive-runs).
 
 `zerometal status` needs no connection to `boot`. It listens to the bus for 200 ms without sending, and
 prints the last state and heartbeat heard from each ECU and any safe-state request. Its exit status is
@@ -163,10 +164,14 @@ name, `ecu`.
 | `ecu_ended`            | `signal` or `status` | The process ended. The time is when `boot` noticed            |
 | `frames_forwarded`     | `from_ecu`, `to_ecu`, `lost`, `unsupported` | What the gateway of an ECU has handled in the whole run. Logged at its end |
 | `machine_stalled`      | `duration_ms`      | `boot` did not run for this long, more than 50 ms, and the ECUs probably did not either. The time is when it ran again |
+| `clock_changed`        | `change_ms`        | The system clock was set by this much, so times before and after it cannot be compared |
 | `driver_braked`        | `speed_mm_per_s`, `distance_mm` | The [driver](#driving) began to brake                |
 | `vehicle_stopped`      | `distance_mm`, `braking_distance_mm` | The vehicle stands. The second value, since the driver began to brake, is missing if that was not before |
 | `cycles_timed`         | `cycles`, `start_delay_us`, `duration_us` | The [timing](#execution-timing) of an ECU that ended, as it last reported it. Follows `ecu_ended` |
-| `check_evaluated`      | `check`, `passed`, `detail` | The result of a [check](configuration.md#checks), just before the ECUs are stopped |
+| `frame_sent`           | `frame`            | `boot` [put a frame on the bus](configuration.md#sending-frames) |
+| `frame_matched`        | `pattern`, `frame` | The first frame on the bus that matches the pattern of a [check](configuration.md#checks) |
+| `frames_missed`        | `count`            | `boot` was too slow to see these frames on the bus. The ECUs may have got them |
+| `check_evaluated`      | `check`, `passed`, `inconclusive`, `detail` | The result of a [check](configuration.md#checks), just before the ECUs are stopped. `inconclusive` is `true` or missing |
 | `run_ended`            | `clean`            | `true` if every ECU ran until it was asked to stop, or was crashed on purpose |
 
 The state of an [external ECU](configuration.md#external-ecus) is taken from its heartbeats, with the time of the frame. For

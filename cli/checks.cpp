@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "vehicle.hpp"
+#include "zerometal/can_log.hpp"
 #include "zerometal/duration.hpp"
 
 namespace zerometal::cli {
@@ -66,7 +67,43 @@ void keep_earliest(std::optional<LogTime>& earliest, LogTime time) {
   earliest = std::min(earliest.value_or(time), time);
 }
 
+/// Parses an identifier, such as `081`, or one with the first bytes of the data, such as `081#3081`.
+std::optional<CanFrame> parse_pattern(std::string_view text) {
+  if (text.ends_with('#')) {
+    return std::nullopt;  // Could be meant as a frame without data, which a pattern cannot express.
+  }
+  const bool has_data = text.find('#') != std::string_view::npos;
+  return parse_frame(has_data ? std::string{text} : std::string{text} + "#");
+}
+
+std::string format_milliseconds(std::chrono::microseconds time) {
+  return format_thousandths(time.count(), "ms");
+}
+
 }  // namespace
+
+bool is_about_states(CheckKind kind) {
+  return kind == CheckKind::safe_state_within || kind == CheckKind::stays_operational;
+}
+
+bool is_about_frames(CheckKind kind) {
+  return kind == CheckKind::frame_within || kind == CheckKind::no_frame;
+}
+
+bool matches(const CanFrame& frame, const CanFrame& pattern) {
+  const auto data = frame.data();
+  const auto start = pattern.data();
+  return frame.id() == pattern.id() && data.size() >= start.size() &&
+         std::ranges::equal(data.first(start.size()), start);
+}
+
+std::string format_pattern(const CanFrame& pattern) {
+  auto text = format_frame(pattern);
+  if (pattern.data().empty()) {
+    text.pop_back();
+  }
+  return text;
+}
 
 std::optional<Check> parse_check(std::string_view text) {
   const auto equals = text.find('=');
@@ -84,6 +121,18 @@ std::optional<Check> parse_check(std::string_view text) {
   } else if (name == "stops-within") {
     if (const auto distance = parse_distance(limit)) {
       return Check{.text = std::string{text}, .kind = CheckKind::stops_within, .distance = *distance};
+    }
+  } else if (name == "no-frame") {
+    if (const auto pattern = parse_pattern(limit)) {
+      return Check{.text = std::string{text}, .kind = CheckKind::no_frame, .pattern = *pattern};
+    }
+  } else if (name == "frame-within") {
+    const auto at = std::min(limit.find('@'), limit.size());
+    const auto pattern = parse_pattern(limit.substr(0, at));
+    const auto time = parse_duration(limit.substr(std::min(at + 1, limit.size())));
+    if (pattern && time) {
+      return Check{
+          .text = std::string{text}, .kind = CheckKind::frame_within, .time = *time, .pattern = *pattern};
     }
   }
   return std::nullopt;
@@ -109,6 +158,16 @@ void CheckMonitor::observe(const Event& event) {
     stop_ = stop_.value_or(*stop);
     return;
   }
+  if (const auto* const match = std::get_if<FrameMatched>(&event.content)) {
+    matches_.push_back({.pattern = match->pattern, .frame = match->frame, .time = event.time});
+    return;
+  }
+  if (const auto* const missed = std::get_if<FramesMissed>(&event.content)) {
+    missed_frames_ += missed->count;
+    return;
+  }
+  stalled_ = stalled_ || std::holds_alternative<MachineStalled>(event.content);
+  clock_changed_ = clock_changed_ || std::holds_alternative<ClockChanged>(event.content);
   const auto ecu = std::ranges::find(ecus_, event.ecu, &Ecu::name);
   if (ecu == ecus_.end()) {
     return;
@@ -127,6 +186,25 @@ void CheckMonitor::observe(const Event& event) {
 }
 
 CheckResult CheckMonitor::evaluate(const Check& check) const {
+  auto result = measure(check);
+  const bool compares_times =
+      check.kind == CheckKind::safe_state_within || check.kind == CheckKind::frame_within;
+  if (clock_changed_ && compares_times) {
+    result.passed = false;
+    result.inconclusive = true;
+    result.detail += ", but the clock of this machine was set during the run";
+  } else if (stalled_ && !result.passed) {
+    result.inconclusive = true;
+    result.detail += ", but this machine stalled during the run";
+  }
+  return result;
+}
+
+CheckResult CheckMonitor::measure(const Check& check) const {
+  if (is_about_frames(check.kind) && missed_frames_ > 0) {
+    return {.passed = false,
+            .detail = "not known, as boot missed " + std::to_string(missed_frames_) + " frames on the bus"};
+  }
   switch (check.kind) {
     case CheckKind::safe_state_within:
       return reaches_safe_state(check.time);
@@ -134,6 +212,10 @@ CheckResult CheckMonitor::evaluate(const Check& check) const {
       return stops(check.distance);
     case CheckKind::stays_operational:
       return stays_operational();
+    case CheckKind::frame_within:
+      return frame_appears(check);
+    case CheckKind::no_frame:
+      return frame_is_absent(check);
   }
   return {.passed = false, .detail = "unknown check"};
 }
@@ -164,8 +246,38 @@ CheckResult CheckMonitor::reaches_safe_state(Duration limit) const {
   }
   const auto time = last->first - *first_fault_;
   return {.passed = time <= limit,
-          .detail = last->second + " was the last to enter it, " + format_thousandths(time.count(), "ms") +
+          .detail = last->second + " was the last to enter it, " + format_milliseconds(time) +
                     " after the first fault"};
+}
+
+const CheckMonitor::Match* CheckMonitor::find_match(const CanFrame& pattern) const {
+  const auto match = std::ranges::find(matches_, pattern, &Match::pattern);
+  return match == matches_.end() ? nullptr : &*match;
+}
+
+CheckResult CheckMonitor::frame_appears(const Check& check) const {
+  if (!first_fault_) {
+    return {.passed = false, .detail = "no fault was injected"};
+  }
+  const auto* const match = find_match(check.pattern);
+  if (match == nullptr) {
+    return {.passed = false, .detail = "no such frame appeared"};
+  }
+  const auto frame = format_frame(match->frame);
+  if (match->time < *first_fault_) {
+    return {.passed = false, .detail = frame + " appeared before the first fault"};
+  }
+  const auto time = match->time - *first_fault_;
+  return {.passed = time <= check.time,
+          .detail = frame + " appeared " + format_milliseconds(time) + " after the first fault"};
+}
+
+CheckResult CheckMonitor::frame_is_absent(const Check& check) const {
+  const auto* const match = find_match(check.pattern);
+  if (match == nullptr) {
+    return {.passed = true, .detail = "no such frame appeared"};
+  }
+  return {.passed = false, .detail = format_frame(match->frame) + " appeared"};
 }
 
 CheckResult CheckMonitor::stops(std::uint32_t limit) const {

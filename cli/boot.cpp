@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <iomanip>
+#include <iterator>
 #include <list>
 #include <optional>
 #include <ostream>
@@ -24,10 +26,13 @@
 #include "commands.hpp"
 #include "control_socket.hpp"
 #include "event_log.hpp"
+#include "machine_monitor.hpp"
 #include "recorder.hpp"
 #include "stop_signal.hpp"
 #include "supervisor.hpp"
 #include "vehicle.hpp"
+#include "zerometal/can_frame.hpp"
+#include "zerometal/can_log.hpp"
 #include "zerometal/duration.hpp"
 #include "zerometal/observed_time.hpp"
 #include "zerometal/protocol.hpp"
@@ -213,38 +218,106 @@ class RunFiles {
   bool failed_ = false;
 };
 
-/// Evaluates the checks of a run that is about to end, and tells the user the results.
-std::vector<Event> evaluate(const std::vector<Check>& checks, const CheckMonitor& monitor,
-                            std::ostream& err) {
-  std::vector<Event> events;
-  for (const auto& check : checks) {
-    const auto [passed, detail] = monitor.evaluate(check);
-    log(err, "check " + check.text + (passed ? " passed: " : " FAILED: ") + detail);
-    events.push_back({.time = log_time_now(),
-                      .ecu = {},
-                      .content = CheckEvaluated{.check = check.text, .passed = passed, .detail = detail}});
-  }
-  return events;
-}
-
-/// Notices when `boot` does not run for much longer than it meant to sleep. The ECUs then probably did not
-/// run either, and what they did late says nothing about them.
-class StallMonitor {
+/// Puts the frames on the bus that the user wants there.
+class FrameSender {
  public:
-  explicit StallMonitor(TimePoint start) : last_{start} {}
+  /// Throws std::system_error if the interface is unusable.
+  explicit FrameSender(const BootOptions& options) : frames_{options.frames} {
+    std::ranges::stable_sort(frames_, {}, &ScheduledFrame::time);
+    if (!frames_.empty()) {
+      bus_.emplace(options.interface);
+    }
+  }
 
-  /// Called in every step of a loop that should take about `expected`.
-  std::optional<Event> step(TimePoint now, Duration expected) {
-    constexpr std::chrono::milliseconds limit{50};
-    const auto excess = now - std::exchange(last_, now) - expected;
-    return excess > limit
-               ? std::optional{Event{.time = log_time_now(), .ecu = {}, .content = MachineStalled{excess}}}
-               : std::nullopt;
+  /// Sends what is due, in order. What the interface refuses is sent in a later call.
+  std::vector<Event> update(Duration now) {
+    std::vector<Event> events;
+    while (bus_ && next_ < frames_.size() && frames_[next_].time <= now) {
+      refused_ = !bus_->send(frames_[next_].frame);
+      if (refused_) {
+        break;
+      }
+      events.push_back({.time = log_time_now(), .ecu = {}, .content = FrameSent{frames_[next_].frame}});
+      ++next_;
+    }
+    return events;
+  }
+
+  /// Returns false, and tells the user, if a frame that was due could not be sent.
+  [[nodiscard]] bool finish(std::ostream& err) const {
+    if (refused_) {
+      log(err, "the bus did not accept " + format_frame(frames_[next_].frame));
+    }
+    return !refused_;
   }
 
  private:
-  TimePoint last_;
+  std::vector<ScheduledFrame> frames_;
+  std::size_t next_ = 0;
+  bool refused_ = false;  ///< The interface did not take the next one.
+  std::optional<SocketCanTransport> bus_;
 };
+
+/// The patterns that the bus is to be watched for, each once.
+std::vector<CanFrame> patterns_of(const std::vector<Check>& checks) {
+  std::vector<CanFrame> patterns;
+  for (const auto& check : checks) {
+    if (is_about_frames(check.kind) && std::ranges::find(patterns, check.pattern) == patterns.end()) {
+      patterns.push_back(check.pattern);
+    }
+  }
+  return patterns;
+}
+
+/// Tells the user the result of a check.
+Event announce(const Check& check, const CheckResult& result, std::ostream& err) {
+  const std::string failure = result.inconclusive ? " is INCONCLUSIVE: " : " FAILED: ";
+  log(err, "check " + check.text + (result.passed ? " passed: " : failure) + result.detail);
+  return {.time = log_time_now(),
+          .ecu = {},
+          .content = CheckEvaluated{.check = check.text,
+                                    .passed = result.passed,
+                                    .inconclusive = result.inconclusive,
+                                    .detail = result.detail}};
+}
+
+/// Tells the user what makes the times of this run unreliable.
+void warn(const Event& event, std::ostream& err) {
+  const auto milliseconds = [](Duration duration) {
+    return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()) + " ms";
+  };
+  if (const auto* const stall = std::get_if<MachineStalled>(&event.content)) {
+    log(err, "this machine stalled for " + milliseconds(stall->duration) + ", which can affect the result");
+  } else if (const auto* const clock = std::get_if<ClockChanged>(&event.content)) {
+    log(err, "the clock of this machine was changed by " + milliseconds(clock->change) +
+                 ", which can affect the result");
+  }
+}
+
+/// A check that failed for certain counts more than one that is inconclusive.
+int exit_status(bool trustworthy, const std::vector<CheckResult>& results) {
+  const bool failed = std::ranges::any_of(
+      results, [](const CheckResult& result) { return !result.passed && !result.inconclusive; });
+  if (!trustworthy || failed) {
+    return exit_failure;
+  }
+  return std::ranges::all_of(results, &CheckResult::passed) ? exit_success : exit_inconclusive;
+}
+
+/// Answers all requests but those to shut down, which are added to `shutdown_requests`.
+void handle_requests(std::optional<ControlServer>& server, Supervisor& vehicle, Duration now,
+                     std::vector<ControlRequest>& shutdown_requests) {
+  if (!server) {
+    return;
+  }
+  for (auto& request : server->poll()) {
+    if (request.text() == "shutdown") {
+      shutdown_requests.push_back(std::move(request));
+    } else {
+      handle(request, vehicle, now);
+    }
+  }
+}
 
 }  // namespace
 
@@ -265,38 +338,28 @@ int boot(const BootOptions& options, std::ostream& err) {
   }
   std::optional<ControlServer> server;
   start_control_server(server, options.interface, err);
-  BusWatcher bus{options.interface, options.vehicle};
+  BusWatcher bus{options.interface, options.vehicle, patterns_of(options.checks)};
+  FrameSender sender{options};
   Supervisor vehicle{options, err};
   CheckMonitor monitor{options.vehicle};
   const auto start = steady_clock::now();
   log(err, "running on " + options.interface + (options.duration ? "" : ", press Ctrl-C to stop"));
   announce_external_ecus(options.vehicle, err);
 
-  StallMonitor stalls{start};
+  MachineMonitor machine{read_clocks()};
   std::vector<ControlRequest> shutdown_requests;
   while (!stop_requested() && shutdown_requests.empty() && vehicle.any_running()) {
-    const auto time = steady_clock::now();
-    const Duration now = time - start;
+    const Duration now = steady_clock::now() - start;
     vehicle.update(now);
     auto events = collect_events(vehicle, bus, err);
-    if (const auto stall = stalls.step(time, poll_interval)) {
-      const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::get<MachineStalled>(stall->content).duration);
-      log(err, "this machine stalled for " + std::to_string(duration.count()) +
-                   " ms, which can affect the result");
-      events.push_back(*stall);
+    std::ranges::move(sender.update(now), std::back_inserter(events));
+    for (const auto& event : machine.step(read_clocks(), poll_interval)) {
+      warn(event, err);
+      events.push_back(event);
     }
     std::ranges::for_each(events, [&](const Event& event) { monitor.observe(event); });
     files.update(std::move(events));
-    if (server) {
-      for (auto& request : server->poll()) {
-        if (request.text() == "shutdown") {
-          shutdown_requests.push_back(std::move(request));
-        } else {
-          handle(request, vehicle, now);
-        }
-      }
-    }
+    handle_requests(server, vehicle, now, shutdown_requests);
     if (options.duration && now >= *options.duration) {
       break;
     }
@@ -304,10 +367,14 @@ int boot(const BootOptions& options, std::ostream& err) {
   }
 
   // Before the ECUs are stopped, as what they do then is not part of the scenario.
-  auto results = evaluate(options.checks, monitor, err);
-  const bool passed = std::ranges::all_of(
-      results, [](const Event& event) { return std::get<CheckEvaluated>(event.content).passed; });
-  files.update(std::move(results));
+  const bool sent = sender.finish(err);
+  std::vector<CheckResult> results;
+  std::vector<Event> announcements;
+  for (const auto& check : options.checks) {
+    results.push_back(monitor.evaluate(check));
+    announcements.push_back(announce(check, results.back(), err));
+  }
+  files.update(std::move(announcements));
 
   const bool clean = vehicle.shutdown();
   const bool written = files.finish(collect_events(vehicle, bus, err));
@@ -316,7 +383,7 @@ int boot(const BootOptions& options, std::ostream& err) {
   for (const auto& request : shutdown_requests) {
     request.succeed("");
   }
-  return clean && passed && written ? exit_success : exit_failure;
+  return exit_status(clean && sent && written, results);
 }
 
 }  // namespace zerometal::cli

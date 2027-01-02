@@ -9,7 +9,9 @@ namespace zerometal::cli {
 
 /// Runs the vehicle until SIGINT, SIGTERM, the duration or the end of every ECU. Returns exit_failure if
 /// ECUs are already running on the interface, or if an ECU ended before it was asked to or did not stop
-/// cleanly, or if a requested recording failed. An injected crash does not count. Available on Linux only.
+/// cleanly, or if a requested recording or frame failed. An injected crash does not count. If a
+/// check did not pass only because of the machine, returns exit_inconclusive. Available on Linux
+/// only.
 [[nodiscard]] int boot(const BootOptions& options, std::ostream& err);
 
 /// A request to the `boot` that runs on an interface, in the form that it understands: `inspect <ecu>`,

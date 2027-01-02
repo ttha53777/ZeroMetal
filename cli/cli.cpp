@@ -38,7 +38,7 @@ constexpr std::string_view usage =
     "\n"
     "The JSON file describes the vehicle and, for boot, the run; see docs/configuration.md. Without\n"
     "one, the vehicle has a safety, a braking and a propulsion ECU. Options take precedence over the\n"
-    "file, except that faults and checks are added to those in the file.\n"
+    "file, except that faults, frames and checks are added to those in the file.\n"
     "\n"
     "Options:\n"
     "  --interface <name>   CAN interface to use (default: vcan0)\n"
@@ -58,10 +58,17 @@ constexpr std::string_view usage =
     "                         malform:<ecu>@<time>=<percent>%  cut the last byte off some frames\n"
     "                         delay:<ecu>@<time>=<time>        send every frame this much later\n"
     "                         overrun:<ecu>@<time>=<time>      make every control cycle longer\n"
-    "  --check <check>      boot only, repeatable: exit with status 1 unless this is true of the run:\n"
+    "  --send <frame>       boot only, repeatable: put a frame on the bus at a time after the start, such "
+    "as\n"
+    "                       601#2B17100064000000@500ms\n"
+    "  --check <check>      boot only, repeatable: exit with status 1, or 3 if inconclusive, unless\n"
+    "                       this is true of the run:\n"
     "                         safe-state-within=<time>  every ECU entered its safe state after a fault\n"
     "                         stops-within=<distance>   the vehicle stopped, such as 15m after braking\n"
     "                         stays-operational         no ECU entered its safe state or ended\n"
+    "                         frame-within=<pattern>@<time>  a frame appeared after a fault, such as\n"
+    "                                                   081#3081@400ms, and none like it before\n"
+    "                         no-frame=<pattern>        no such frame appeared\n"
     "  --version            Print the version and exit\n"
     "  --help               Print this message and exit\n";
 
@@ -103,6 +110,13 @@ bool apply_option(std::string_view option, std::string_view value, BootOptions& 
     options.duration = parse_duration(value);
     return options.duration.has_value();
   }
+  if (option == "--send") {
+    const auto frame = parse_scheduled_frame(value);
+    if (frame) {
+      options.frames.push_back(*frame);
+    }
+    return frame.has_value();
+  }
   if (option == "--check") {
     const auto check = parse_check(value);
     if (check) {
@@ -139,8 +153,8 @@ bool is_option_of(std::string_view command, std::string_view option) {
   if (option == "--duration") {
     return command != "status";
   }
-  if (option == "--fault" || option == "--check" || option == "--record" || option == "--events" ||
-      option == "--capture") {
+  if (option == "--fault" || option == "--send" || option == "--check" || option == "--record" ||
+      option == "--events" || option == "--capture") {
     return command == "boot";
   }
   return option == "--interface" || (option == "--from" && command == "trace");
@@ -161,6 +175,7 @@ std::optional<int> parse_options(std::span<const std::string_view> args, BootOpt
     // The file describes a run with `boot`. A trace only needs to know the vehicle and where to find it.
     options.duration.reset();
     options.faults.clear();
+    options.frames.clear();
     options.checks.clear();
     for (auto& ecu : options.vehicle.ecus) {
       ecu.interface.clear();  // So that --interface can name it, to see what the ECU itself sends.

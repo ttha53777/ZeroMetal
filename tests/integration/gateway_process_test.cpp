@@ -27,6 +27,7 @@
 #include "can_bus_test.hpp"
 #include "cli.hpp"
 #include "zerometal/can_frame.hpp"
+#include "zerometal/can_log.hpp"
 #include "zerometal/child_process.hpp"
 #include "zerometal/file_descriptor.hpp"
 #include "zerometal/protocol.hpp"
@@ -119,13 +120,13 @@ class GatewayTest : public zerometal::testing::CanBusTest {
   [[nodiscard]] const std::string& first() const { return first_; }
   [[nodiscard]] const std::string& second() const { return second_; }
 
- private:
   void remove_files() const {
     std::error_code ignored;
     std::filesystem::remove(path(), ignored);
     std::filesystem::remove(events_path(), ignored);
   }
 
+ private:
   std::string first_;
   std::string second_;
 };
@@ -308,6 +309,87 @@ TEST_F(GatewayTest, AProgramHasNothingToRead) {
   ChildProcess boot{ZEROMETAL_CLI, {"boot", path(), "--events", events_path()}};
   EXPECT_EQ(wait_for_exit(boot), failure);
   EXPECT_EQ(event("ecu_ended").value("status", -1), 5);
+}
+
+TEST_F(GatewayTest, FramesAreSentInTheOrderOfTheirTimes) {
+  write_config(board(), R"(, "send": ["603#03@300ms", "601#01@200ms", "602#02@200ms"], "duration": "1s")");
+  SocketCanTransport board_connection{first()};
+  ChildProcess boot{ZEROMETAL_CLI, {"boot", path(), "--send", "604#@400ms", "--events", events_path()}};
+  std::vector<std::string> received;
+  EXPECT_TRUE(observe_until([&] {
+    while (const auto frame = board_connection.receive()) {
+      received.push_back(format_frame(*frame));
+    }
+    return received.size() == 4;
+  }));
+  EXPECT_EQ(received, (std::vector<std::string>{"601#01", "602#02", "603#03", "604#"}));
+  EXPECT_EQ(wait_for_exit(boot), success);
+  EXPECT_EQ(event("frame_sent").at("frame"), "601#01");
+}
+
+/// Runs with checks of frames, on a board that falls silent.
+class FrameCheckTest : public GatewayTest {
+ protected:
+  std::optional<ExitStatus> run(const std::string& checks, const std::vector<CanFrame>& before,
+                                const std::vector<CanFrame>& after) {
+    return repeat_if_inconclusive([&] { return run_once(checks, before, after, false); });
+  }
+
+  /// Starts `boot` with the checks, and lets it pause if `stall`. Returns how it ends if the board sends
+  /// these frames, each on the bus, as an ECU that watches the board would.
+  std::optional<ExitStatus> run_once(const std::string& checks, const std::vector<CanFrame>& before,
+                                     const std::vector<CanFrame>& after, bool stall) {
+    remove_files();
+    write_config(board(), R"(, "checks": [)" + checks + "]");
+    SocketCanTransport board_connection{first()};
+    auto boot = boot_with_board(board_connection);
+    SocketCanTransport bus{interface()};
+    send_all(bus, before);
+    std::string output;
+    EXPECT_EQ(control({"fault", "board", "mute"}, output), cli::exit_success) << output;
+    EXPECT_TRUE(observe_until([&] { return !event("fault_injected").is_null(); }));
+    send_all(bus, after);
+    if (stall) {
+      boot.signal(SIGSTOP);
+      observe_until([] { return false; }, 200ms);
+      boot.signal(SIGCONT);
+      EXPECT_TRUE(observe_until([&] { return !event("machine_stalled").is_null(); }));
+    }
+    observe_until([] { return false; }, 50ms);
+    boot.signal(SIGINT);
+    return wait_for_exit(boot);
+  }
+
+ private:
+  void send_all(SocketCanTransport& bus, const std::vector<CanFrame>& frames) {
+    for (const auto& frame : frames) {
+      EXPECT_TRUE(bus.send(frame));
+    }
+    observe_until([] { return false; }, 50ms);
+  }
+};
+
+TEST_F(FrameCheckTest, DecideTheExitStatus) {
+  const auto emergency = parse_frame("081#3081111B").value();
+  const auto other = parse_frame("081#0050").value();
+  const std::string within = R"("frame-within=081#3081@1s")";
+  EXPECT_EQ(run(within, {other}, {emergency}), success);
+  EXPECT_EQ(event("frame_matched").at("frame"), "081#3081111B");
+  EXPECT_EQ(event("check_evaluated").at("passed"), true);
+  EXPECT_EQ(run(within, {other}, {other}), failure);
+  EXPECT_EQ(event("check_evaluated").at("detail"), "no such frame appeared");
+  EXPECT_EQ(run(within, {emergency}, {emergency}), failure);
+
+  EXPECT_EQ(run(R"("no-frame=081#3081")", {other}, {other}), success);
+  EXPECT_EQ(run(R"("no-frame=082", "no-frame=081#3081")", {}, {emergency}), failure);
+}
+
+TEST_F(FrameCheckTest, AStallExcusesOnlyWhatFailed) {
+  const auto emergency = parse_frame("081#3081").value();
+  EXPECT_EQ(run_once(R"("no-frame=081")", {}, {emergency}, true), inconclusive);
+  EXPECT_EQ(event("check_evaluated").at("inconclusive"), true);
+  const auto late = [&] { return run_once(R"("frame-within=081@1s")", {}, {emergency}, true); };
+  EXPECT_EQ(repeat_if_inconclusive(late), success);
 }
 
 TEST_F(GatewayTest, LosingTheGatewayMakesTheRunFail) {

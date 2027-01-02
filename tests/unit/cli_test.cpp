@@ -76,6 +76,8 @@ TEST(Cli, RejectsInvalidCommandLines) {
       {{"boot", "--check", "stops-within=15m", "--check", "stops-within=9m"},
        "cannot run: the same check is given twice: stops-within=15m and stops-within=9m"},
       {{"boot", "--check"}, "missing value for --check"},
+      {{"boot", "--send", "601#"}, "invalid send: 601#"},
+      {{"trace", "--send", "601#@1s"}, "unknown option: --send"},
       {{"status", "--check", "stays-operational"}, "unknown option: --check"},
       {{"trace", "--check", "stays-operational"}, "unknown option: --check"},
       {{"status", "--fault", "crash:braking@1s"}, "unknown option: --fault"},

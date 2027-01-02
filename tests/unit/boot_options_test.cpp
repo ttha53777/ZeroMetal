@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "zerometal/can_log.hpp"
+
 namespace {
 
 using namespace std::chrono_literals;
@@ -118,6 +120,36 @@ TEST(FindConflict, RejectsChecksOfStatesThatAreNotKnown) {
             "stays-operational needs the state of every ECU, and that of app is not known");
 }
 
+TEST(ParseScheduledFrame, NeedsAFrameAndATime) {
+  const auto parsed = zerometal::cli::parse_scheduled_frame("601#2b17@500ms");
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(parsed->time, 500ms);
+  EXPECT_EQ(zerometal::format_frame(parsed->frame), "601#2B17");
+  for (const std::string_view text :
+       {"", "@", "601#2B17", "601#2B17@", "@500ms", "601@500ms", "601#2B1@500ms", "601#2B17@0ms",
+        "601#2B17@500", "18FEF100#00@1s", "601#R@1s"}) {
+    EXPECT_EQ(zerometal::cli::parse_scheduled_frame(text), std::nullopt) << text;
+  }
+}
+
+TEST(FindConflict, RejectsWhatIsTooLateForTheRun) {
+  auto options = foreign_vehicle();
+  options.duration = 2s;
+  options.frames.push_back(*zerometal::cli::parse_scheduled_frame("601#@1999ms"));
+  EXPECT_EQ(find_conflict(options), std::nullopt);
+  options.frames.push_back(*zerometal::cli::parse_scheduled_frame("601#01@2s"));
+  EXPECT_EQ(find_conflict(options), "the frame 601#01 at 2s is not before the end of the run");
+
+  options.frames.clear();
+  options.checks.push_back(*zerometal::cli::parse_check("frame-within=081@500ms"));
+  EXPECT_EQ(find_conflict(options), std::nullopt);  // A fault can still be injected by hand.
+  options.faults.push_back(*zerometal::cli::parse_ecu_fault("mute:app@1900ms", options.vehicle));
+  EXPECT_EQ(find_conflict(options),
+            "the time of frame-within=081@500ms is not over before the end of the run");
+  options.faults.push_back(*zerometal::cli::parse_ecu_fault("mute:board@1499ms", options.vehicle));
+  EXPECT_EQ(find_conflict(options), std::nullopt);  // The first fault counts.
+}
+
 TEST(FindConflict, RejectsChecksThatCannotAllPass) {
   const auto conflict = [](const std::vector<std::string_view>& checks) {
     BootOptions options;
@@ -130,6 +162,16 @@ TEST(FindConflict, RejectsChecksThatCannotAllPass) {
   EXPECT_EQ(conflict({"stops-within=15m", "stays-operational"}), std::nullopt);
   EXPECT_NE(conflict({"stops-within=15m", "stays-operational", "stops-within=20m"}), std::nullopt);
   EXPECT_NE(conflict({"stays-operational", "safe-state-within=100ms"}), std::nullopt);
+  // Of frames, there can be several that do not concern the same ones.
+  EXPECT_EQ(conflict({"no-frame=081", "no-frame=082", "frame-within=083@1s", "stays-operational"}),
+            std::nullopt);
+  EXPECT_EQ(conflict({"no-frame=081#3081", "frame-within=081#30@1s"}), std::nullopt);
+  EXPECT_EQ(conflict({"no-frame=081#AB", "no-frame=081#ab"}),
+            "the same check is given twice: no-frame=081#AB and no-frame=081#ab");
+  EXPECT_NE(conflict({"frame-within=081@1s", "frame-within=081@2s"}), std::nullopt);
+  EXPECT_EQ(conflict({"no-frame=081#30", "frame-within=081#3081@1s"}),
+            "these checks cannot both pass: no-frame=081#30 and frame-within=081#3081@1s");
+  EXPECT_NE(conflict({"frame-within=081#3081@1s", "no-frame=081"}), std::nullopt);
 }
 
 }  // namespace
