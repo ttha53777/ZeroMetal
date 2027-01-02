@@ -1,6 +1,6 @@
 # 0006: A gateway per program, to test software that does not know ZeroMetal
 
-Status: accepted. Of the [steps](#steps), the first is implemented.
+Status: accepted. Of the [steps](#steps), the first two are implemented.
 
 ## Context
 
@@ -30,7 +30,7 @@ scripts.
   "send": ["601#23161001FA000200@500ms", "602#2B17100064000000@500ms"],
   "duration": "5s",
   "faults": ["mute:drive@2s"],
-  "checks": ["frame-within=081#3081@350ms"]
+  "checks": ["frame-within=081#3081@400ms"]
 }
 ```
 
@@ -84,6 +84,10 @@ the run. Checks that passed stay passed. The event log gets `machine_stalled` wi
 
 This does not notice a stall of only one program, and it can excuse a real failure that happens together with a stall. It can
 never turn a failure into a pass.
+
+Added with the second step: tests showed that the clock of a virtual machine can be set back by 0.1 s during a run. Times come from
+this clock, so that could turn a late reaction into a pass. `boot` compares it with the monotonic clock, and if it was set, checks of
+times are `inconclusive`, also those that seem to pass. The event log gets `clock_changed`.
 
 **Nothing is lost silently.** The gateway reports frames that it cannot forward: a full queue, or a kind that `CanFrame`
 does not represent, which are extended, remote and CAN FD frames. Either makes the run fail with an explanation. Today

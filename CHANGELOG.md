@@ -18,6 +18,9 @@ line, the file formats and the SDK.
   own, and a gateway, `zerometal-gateway`, forwards between it and the bus and injects faults. An external ECU can
   have an `interface` too, and then faults. `id` is optional for both, and a vehicle without ids needs no safety ECU.
 - A run fails if a gateway lost a frame, got one of a kind that is not supported, or never got one from a program.
+- The checks `frame-within=081#3081@400ms` and `no-frame=081#3081` are about any frame on the bus, and `send` in the vehicle file or
+  `boot --send` puts frames on it, such as to configure a program. `examples/canopen` tests two CANopen nodes with them.
+- `boot` exits with status 3 instead of 1 if a check did not pass, but the machine stalled for more than 50 ms or its clock was set.
 - The event log has `frames_forwarded`, and `machine_stalled` if `boot` itself did not run for more than 50 ms.
 - CAN identifiers from `0x700` on are reserved for physical signals, which faults do not affect.
   `FaultyTransport` takes another limit, for networks that use these identifiers.

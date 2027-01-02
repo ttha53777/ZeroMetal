@@ -4,6 +4,8 @@
 
 #include <chrono>
 
+#include "zerometal/can_log.hpp"
+
 namespace {
 
 using namespace std::chrono_literals;
@@ -80,8 +82,30 @@ TEST(FormatEvent, HasOneFormPerEvent) {
       format_event(
           {.time = time,
            .ecu = "",
-           .content = cli::CheckEvaluated{.check = "stops-within=15m", .passed = false, .detail = "no"}}),
+           .content =
+               cli::CheckEvaluated{
+                   .check = "stops-within=15m", .passed = false, .inconclusive = false, .detail = "no"}}),
       R"({"time":1436509052.249713,"event":"check_evaluated","check":"stops-within=15m","passed":false,"detail":"no"})");
+  EXPECT_EQ(
+      format_event(
+          {.time = time,
+           .ecu = "",
+           .content =
+               cli::CheckEvaluated{
+                   .check = "stops-within=15m", .passed = false, .inconclusive = true, .detail = "no"}}),
+      R"({"time":1436509052.249713,"event":"check_evaluated","check":"stops-within=15m","passed":false,"inconclusive":true,"detail":"no"})");
+  EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::ClockChanged{-120ms}}),
+            R"({"time":1436509052.249713,"event":"clock_changed","change_ms":-120})");
+  const auto frame = parse_frame("081#3081").value();
+  EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::FrameSent{frame}}),
+            R"({"time":1436509052.249713,"event":"frame_sent","frame":"081#3081"})");
+  EXPECT_EQ(
+      format_event({.time = time,
+                    .ecu = "",
+                    .content = cli::FrameMatched{.pattern = parse_frame("081#").value(), .frame = frame}}),
+      R"({"time":1436509052.249713,"event":"frame_matched","pattern":"081","frame":"081#3081"})");
+  EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::FramesMissed{7}}),
+            R"({"time":1436509052.249713,"event":"frames_missed","count":7})");
   EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::RunEnded{false}}),
             R"({"time":1436509052.249713,"event":"run_ended","clean":false})");
 }

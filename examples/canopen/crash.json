@@ -1,0 +1,11 @@
+{
+  "interface": "vcan0",
+  "ecus": [
+    { "name": "monitor", "interface": "vcan1", "command": ["CANopenLinux/canopend", "vcan1", "-i", "1", "-s", "/tmp/zerometal-monitor-"] },
+    { "name": "drive", "interface": "vcan2", "command": ["CANopenLinux/canopend", "vcan2", "-i", "2", "-s", "/tmp/zerometal-drive-"] }
+  ],
+  "send": ["601#23161001FA000200@500ms", "602#2B17100064000000@500ms"],
+  "duration": "3s",
+  "faults": ["crash:drive@2s"],
+  "checks": ["frame-within=081#3081@400ms"]
+}

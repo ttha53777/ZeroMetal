@@ -86,3 +86,25 @@ jobs:
           cmake -S . -B build -G Ninja
           cmake --build build
           build/zerometal/bin/zerometal boot vehicle.json --duration 2s
+
+  canopen:
+    name: faults in CANopenLinux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Fixes that of its submodule CANopenNode too.
+      CANOPENLINUX_COMMIT: f1348d4072cdabea4c3435a13c721ac29ab4cc91
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo scripts/install-deps.sh
+      - run: |
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "no extra modules package"
+      - run: for interface in vcan0 vcan1 vcan2; do sudo scripts/setup-vcan.sh "$interface"; done
+      - run: cmake --preset release && cmake --build --preset release --target zerometal
+      - working-directory: examples/canopen
+        run: |
+          git clone https://github.com/CANopenNode/CANopenLinux.git
+          git -C CANopenLinux checkout --recurse-submodules "$CANOPENLINUX_COMMIT"
+          git -C CANopenLinux submodule update --init
+          make -C CANopenLinux
+      - run: examples/canopen/test.sh build/Linux/release/bin/zerometal

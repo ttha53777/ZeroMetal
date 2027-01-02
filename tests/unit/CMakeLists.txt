@@ -17,6 +17,7 @@ add_executable(
   faulty_transport_test.cpp
   file_descriptor_test.cpp
   in_memory_transport_test.cpp
+  machine_monitor_test.cpp
   output_file_test.cpp
   periodic_schedule_test.cpp
   protocol_test.cpp

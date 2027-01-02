@@ -5,7 +5,9 @@
 #include <system_error>
 #include <utility>
 
+#include "checks.hpp"
 #include "vehicle.hpp"
+#include "zerometal/log_time.hpp"
 
 namespace zerometal::cli {
 namespace {
@@ -16,8 +18,9 @@ bool has_controller(const VehicleConfig& vehicle, std::string_view controller) {
 
 }  // namespace
 
-BusWatcher::BusWatcher(const std::string& interface, VehicleConfig vehicle)
+BusWatcher::BusWatcher(const std::string& interface, VehicleConfig vehicle, std::vector<CanFrame> patterns)
     : vehicle_{std::move(vehicle)},
+      patterns_{std::move(patterns)},
       has_safety_{has_controller(vehicle_, ecus::safety_controller)},
       has_plant_{has_controller(vehicle_, ecus::plant_controller)},
       bus_{std::in_place, interface, SocketCanTransport::Timestamps::on} {}
@@ -26,13 +29,29 @@ std::vector<Event> BusWatcher::poll() {
   std::vector<Event> events;
   try {
     while (const auto entry = bus_ ? bus_->receive_with_time() : std::nullopt) {
+      match(*entry, events);
       handle(*entry, events);
+    }
+    if (bus_ && bus_->dropped_count() != dropped_) {
+      const auto missed = bus_->dropped_count() - std::exchange(dropped_, bus_->dropped_count());
+      events.push_back({.time = log_time_now(), .ecu = {}, .content = FramesMissed{missed}});
     }
   } catch (const std::system_error&) {
     // The ECUs fail for the same reason, which their exits show.
     bus_.reset();
   }
   return events;
+}
+
+void BusWatcher::match(const TimedFrame& entry, std::vector<Event>& events) {
+  std::erase_if(patterns_, [&](const CanFrame& pattern) {
+    if (!matches(entry.frame, pattern)) {
+      return false;
+    }
+    events.push_back(
+        {.time = entry.time, .ecu = {}, .content = FrameMatched{.pattern = pattern, .frame = entry.frame}});
+    return true;
+  });
 }
 
 void BusWatcher::handle(const TimedFrame& entry, std::vector<Event>& events) {

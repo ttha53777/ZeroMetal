@@ -41,6 +41,7 @@ TEST(ParseConfig, ReadsEveryKey) {
     "duration": "30s",
     "timeouts": {"startup": "2s", "heartbeat": "100ms"},
     "faults": ["drop:rear_brakes@1s=30%", "crash:monitor-1@2s"],
+    "send": ["601#2B17100064000000@500ms", "000#@10ms"],
     "checks": ["safe-state-within=150ms", "stops-within=12.5m"],
     "ecus": [
       {"name": "rear_brakes", "id": 255, "controller": "braking"},
@@ -61,6 +62,8 @@ TEST(ParseConfig, ReadsEveryKey) {
             (std::vector{
                 EcuFault{.ecu = "rear_brakes", .fault = {.kind = FaultKind::drop, .time = 1s, .percent = 30}},
                 EcuFault{.ecu = "monitor-1", .fault = {.kind = FaultKind::crash, .time = 2s}}}));
+  EXPECT_EQ(options.frames, (std::vector{*cli::parse_scheduled_frame("601#2B17100064000000@500ms"),
+                                         cli::ScheduledFrame{.frame = {}, .time = 10ms}}));
   EXPECT_EQ(options.checks, (std::vector{*cli::parse_check("safe-state-within=150ms"),
                                          *cli::parse_check("stops-within=12.5m")}));
 }
@@ -75,6 +78,7 @@ TEST(ParseConfig, KeepsDefaultsForWhatIsLeftOut) {
   EXPECT_EQ(options.vehicle.timeouts.heartbeat, 21ms);
   EXPECT_EQ(options.vehicle.ecus, built_in.ecus);
   EXPECT_TRUE(options.faults.empty());
+  EXPECT_TRUE(options.frames.empty());
   EXPECT_TRUE(options.checks.empty());
 }
 
@@ -95,6 +99,8 @@ TEST(ParseConfig, ExplainsWhatIsWrong) {
       {R"({"faults": "crash:braking@1s"})", "faults: must be an array"},
       {R"({"faults": ["mute:braking@1s", "crash:steering@1s"]})",
        R"(faults[1]: invalid fault or unknown ECU: "crash:steering@1s")"},
+      {R"({"send": "601#@1s"})", "send: must be an array"},
+      {R"({"send": ["601#@1s", "601#"]})", R"(send[1]: invalid frame or time: "601#")"},
       {R"({"checks": "stays-operational"})", "checks: must be an array"},
       {R"({"checks": ["stays-operational", "stops"]})", R"(checks[1]: invalid check: "stops")"},
   };
@@ -265,12 +271,16 @@ TEST(LoadConfig, FindsProgramsRelativeToTheFile) {
 
 TEST(ExampleConfigs, AreValid) {
   static_cast<void>(load_config(ZEROMETAL_CONFIGS "/../examples/custom-controller/vehicle.json"));
-  std::size_t count = 0;
-  for (const auto& entry : std::filesystem::directory_iterator{ZEROMETAL_CONFIGS}) {
-    EXPECT_EQ(find_conflict(load_config(entry.path().string())), std::nullopt) << entry.path();
-    ++count;
+  for (const std::string directory : {ZEROMETAL_CONFIGS, ZEROMETAL_CONFIGS "/../examples/canopen"}) {
+    std::size_t count = 0;
+    for (const auto& entry : std::filesystem::directory_iterator{directory}) {
+      if (entry.path().extension() == ".json") {
+        EXPECT_EQ(find_conflict(load_config(entry.path().string())), std::nullopt) << entry.path();
+        ++count;
+      }
+    }
+    EXPECT_GT(count, 0U) << directory;
   }
-  EXPECT_GT(count, 0U);
 }
 
 TEST(ExampleConfigs, DefaultDescribesTheBuiltInVehicle) {

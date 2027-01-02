@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 
+#include "cli.hpp"
 #include "zerometal/child_process.hpp"
 #include "zerometal/clock.hpp"
 #include "zerometal/protocol.hpp"
@@ -62,6 +63,18 @@ class CanBusTest : public ::testing::Test {
     observe_until([&] { return (status = process.poll()).has_value(); });
     return status;
   }
+
+  /// Runs a scenario again, at most twice, if the machine stalled or its clock was set, as a user would.
+  static std::optional<ExitStatus> repeat_if_inconclusive(
+      const std::function<std::optional<ExitStatus>()>& run) {
+    auto status = run();
+    for (int i = 0; i < 2 && status == inconclusive; ++i) {
+      status = run();
+    }
+    return status;
+  }
+
+  static constexpr ExitStatus inconclusive{.signaled = false, .value = cli::exit_inconclusive};
 
   [[nodiscard]] bool in_state(EcuId ecu, EcuState state) const {
     const auto entry = states_.find(ecu);

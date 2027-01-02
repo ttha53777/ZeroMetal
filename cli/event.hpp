@@ -7,6 +7,7 @@
 #include <string>
 #include <variant>
 
+#include "zerometal/can_frame.hpp"
 #include "zerometal/child_process.hpp"
 #include "zerometal/clock.hpp"
 #include "zerometal/ecu_id.hpp"
@@ -48,16 +49,38 @@ struct VehicleStopped {
   std::optional<std::uint32_t> braking_distance;  ///< Since the driver began to brake, if that was before.
 };
 
+/// `boot` put a frame on the bus that it was given for this.
+struct FrameSent {
+  CanFrame frame;
+};
+
+/// The first frame on the bus that matches the pattern of a check.
+struct FrameMatched {
+  CanFrame pattern;  ///< See Check::pattern.
+  CanFrame frame;
+};
+
+/// `boot` did not read the bus in time, so that it does not know some frames. ECUs may have got them.
+struct FramesMissed {
+  std::uint64_t count;  ///< Since the previous such event.
+};
+
 /// A check that `boot` was given was evaluated, at the end of the run but before the ECUs are stopped.
 struct CheckEvaluated {
   std::string check;
   bool passed;
+  bool inconclusive;  ///< It did not pass, but the machine may be the reason.
   std::string detail;
 };
 
 /// `boot` did not run for longer than expected, and the ECUs probably did not either.
 struct MachineStalled {
   Duration duration;
+};
+
+/// The system clock was set, so times before and after it cannot be compared.
+struct ClockChanged {
+  Duration change;  ///< Negative if it was set back.
 };
 
 struct RunEnded {
@@ -71,8 +94,8 @@ struct Event {
   LogTime time;
   std::string ecu;  ///< The ECU concerned; for SafeStateRequested the one at fault; otherwise empty.
   std::variant<RunStarted, EcuStarted, EcuState, Fault, DeadlinesMissed, SafeStateRequested, ExitStatus,
-               CycleTiming, ForwardedFrames, DriverBraked, VehicleStopped, CheckEvaluated, MachineStalled,
-               RunEnded>
+               CycleTiming, ForwardedFrames, DriverBraked, VehicleStopped, FrameSent, FrameMatched,
+               FramesMissed, CheckEvaluated, MachineStalled, ClockChanged, RunEnded>
       content;
 };
 
