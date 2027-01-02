@@ -24,7 +24,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   zerometal_enable_static_analysis(zerometal_control_tests)
   gtest_discover_tests(zerometal_control_tests PROPERTIES LABELS integration TIMEOUT 30)
 
-  add_executable(zerometal_socketcan_tests cli_process_test.cpp ecu_process_test.cpp
+  add_executable(zerometal_socketcan_tests cli_process_test.cpp ecu_process_test.cpp gateway_process_test.cpp
                                            milestone_test.cpp socketcan_transport_test.cpp)
   target_link_libraries(
     zerometal_socketcan_tests PRIVATE zerometal_cli_lib zerometal::ecu zerometal::runtime zerometal_warnings
@@ -38,7 +38,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             ZEROMETAL_CLI="$<TARGET_FILE:zerometal>"
             ZEROMETAL_CRUISE_CONTROL="$<TARGET_FILE:cruise-control>"
             ZEROMETAL_SPEED_SENSOR="$<TARGET_FILE:speed-sensor>")
-  add_dependencies(zerometal_socketcan_tests cruise-control speed-sensor zerometal zerometal-braking zerometal-plant zerometal-propulsion
+  add_dependencies(zerometal_socketcan_tests cruise-control speed-sensor zerometal zerometal-braking zerometal-gateway zerometal-plant zerometal-propulsion
                    zerometal-safety)
   target_include_directories(zerometal_socketcan_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
   zerometal_enable_static_analysis(zerometal_socketcan_tests)

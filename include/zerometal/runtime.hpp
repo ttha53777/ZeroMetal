@@ -16,6 +16,8 @@ struct EcuProcessSpec {
   std::string name;
   std::string executable;  ///< Path to the file; PATH is not searched.
   std::vector<std::string> arguments;
+  /// Whether its standard input is a socket for messages, see Runtime::ecu_message_fd. Otherwise it is empty.
+  bool has_messages = true;
 };
 
 struct EcuExit {

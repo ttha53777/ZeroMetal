@@ -34,8 +34,14 @@ std::optional<std::uint32_t> read_drop_counter(int socket) noexcept {
   return std::get<SK_MEMINFO_DROPS>(info);
 }
 
+/// Whether CanFrame cannot represent a frame that was received.
+bool is_unsupported(const canfd_frame& raw, ssize_t received) {
+  return received == CANFD_MTU ||
+         (received == CAN_MTU && (raw.can_id & (CAN_EFF_FLAG | CAN_RTR_FLAG | CAN_ERR_FLAG)) != 0);
+}
+
 /// Converts the result of receiving a frame. Returns nullopt if none was waiting.
-std::optional<CanFrame> to_frame(const can_frame& raw, ssize_t received) {
+std::optional<CanFrame> to_frame(const canfd_frame& raw, ssize_t received) {
   if (received < 0) {
     if (errno == EAGAIN) {
       return std::nullopt;
@@ -44,9 +50,9 @@ std::optional<CanFrame> to_frame(const can_frame& raw, ssize_t received) {
   }
 
   // The filter and the default socket options only let valid frames through.
-  const auto data = std::as_bytes(std::span{raw.data});
-  const std::size_t length = raw.len;  // NOLINT(cppcoreguidelines-pro-type-union-access): as in send().
-  if (received != sizeof(raw) || length > data.size()) {
+  const auto data = std::as_bytes(std::span{raw.data}).first<CAN_MAX_DLEN>();
+  const std::size_t length = raw.len;
+  if (received != CAN_MTU || length > data.size()) {
     throw_error(EBADMSG, "received a malformed frame");
   }
   auto frame = CanFrame::create(raw.can_id, data.first(length));
@@ -58,7 +64,8 @@ std::optional<CanFrame> to_frame(const can_frame& raw, ssize_t received) {
 
 }  // namespace
 
-SocketCanTransport::SocketCanTransport(const std::string& interface, Timestamps timestamps)
+SocketCanTransport::SocketCanTransport(const std::string& interface, Timestamps timestamps,
+                                       UnsupportedFrames unsupported)
     : socket_{::socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, CAN_RAW)} {
   if (socket_.get() < 0) {
     throw_error(errno, "cannot open a CAN socket");
@@ -71,9 +78,15 @@ SocketCanTransport::SocketCanTransport(const std::string& interface, Timestamps 
 
   // Matches frames whose extended and remote flags are both clear.
   const can_filter standard_data_frames{.can_id = 0, .can_mask = CAN_EFF_FLAG | CAN_RTR_FLAG};
-  if (::setsockopt(socket_.get(), SOL_CAN_RAW, CAN_RAW_FILTER, &standard_data_frames,
+  if (unsupported == UnsupportedFrames::ignore &&
+      ::setsockopt(socket_.get(), SOL_CAN_RAW, CAN_RAW_FILTER, &standard_data_frames,
                    sizeof(standard_data_frames)) != 0) {
     throw_error(errno, "cannot set the receive filter");
+  }
+  const int enable_fd_frames = unsupported == UnsupportedFrames::count ? 1 : 0;
+  if (::setsockopt(socket_.get(), SOL_CAN_RAW, CAN_RAW_FD_FRAMES, &enable_fd_frames,
+                   sizeof(enable_fd_frames)) != 0) {
+    throw_error(errno, "cannot choose whether to receive CAN FD frames");
   }
 
   const int enable_timestamps = timestamps == Timestamps::on ? 1 : 0;
@@ -125,13 +138,18 @@ bool SocketCanTransport::send(const CanFrame& frame) {
 }
 
 std::optional<CanFrame> SocketCanTransport::receive() {
-  can_frame raw{};
-  const auto received = ::recv(socket_.get(), &raw, sizeof(raw), 0);
-  return to_frame(raw, received);
+  while (true) {
+    canfd_frame raw{};
+    const auto received = ::recv(socket_.get(), &raw, sizeof(raw), 0);
+    if (!is_unsupported(raw, received)) {
+      return to_frame(raw, received);
+    }
+    ++unsupported_count_;
+  }
 }
 
 std::optional<TimedFrame> SocketCanTransport::receive_with_time() {
-  can_frame raw{};
+  canfd_frame raw{};
   iovec buffer{.iov_base = &raw, .iov_len = sizeof(raw)};
   alignas(cmsghdr) std::array<std::byte, CMSG_SPACE(sizeof(timeval))> control{};
   msghdr message{};
@@ -139,7 +157,13 @@ std::optional<TimedFrame> SocketCanTransport::receive_with_time() {
   message.msg_iovlen = 1;
   message.msg_control = control.data();
   message.msg_controllen = control.size();
-  const auto frame = to_frame(raw, ::recvmsg(socket_.get(), &message, 0));
+  auto received = ::recvmsg(socket_.get(), &message, 0);
+  while (is_unsupported(raw, received)) {
+    ++unsupported_count_;
+    message.msg_controllen = control.size();
+    received = ::recvmsg(socket_.get(), &message, 0);
+  }
+  const auto frame = to_frame(raw, received);
   if (!frame) {
     return std::nullopt;
   }

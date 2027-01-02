@@ -71,6 +71,53 @@ TEST(FindConflict, RejectsFaultsOfExternalEcus) {
   EXPECT_EQ(find_conflict(options), std::nullopt);
 }
 
+/// A vehicle of a program and a board that do not know ZeroMetal.
+BootOptions foreign_vehicle() {
+  BootOptions options;
+  options.interface = "vcan0";
+  options.vehicle.ecus = {
+      {.name = "app",
+       .id = {},
+       .controller = "",
+       .program = "",
+       .command = {"/bin/app"},
+       .interface = "vcan1"},
+      {.name = "board", .id = {}, .controller = "", .program = "", .external = true, .interface = "can0"}};
+  return options;
+}
+
+TEST(FindConflict, RejectsFaultsThatAGatewayCannotInject) {
+  const auto conflict = [](std::string_view fault) {
+    auto options = foreign_vehicle();
+    options.faults.push_back(*zerometal::cli::parse_ecu_fault(fault, options.vehicle));
+    return find_conflict(options);
+  };
+  for (const auto* const fault : {"mute:app@1s", "delay:app@1s=5ms", "crash:app@1s", "freeze:board@1s"}) {
+    EXPECT_EQ(conflict(fault), std::nullopt) << fault;
+  }
+  EXPECT_EQ(conflict("crash:board@1s"), "board is external, so it cannot be crashed");
+  for (const auto* const fault : {"overrun:app@1s=5ms", "overrun:board@1s=5ms"}) {
+    EXPECT_NE(conflict(fault), std::nullopt) << fault;
+  }
+}
+
+TEST(FindConflict, RejectsInterfacesThatAreShared) {
+  auto options = foreign_vehicle();
+  EXPECT_EQ(find_conflict(options), std::nullopt);
+  options.interface = "vcan1";
+  EXPECT_EQ(find_conflict(options), "app needs an interface of its own, but vcan1 is already in use");
+  options.interface = "vcan0";
+  options.vehicle.ecus[1].interface = "vcan1";
+  EXPECT_EQ(find_conflict(options), "board needs an interface of its own, but vcan1 is already in use");
+}
+
+TEST(FindConflict, RejectsChecksOfStatesThatAreNotKnown) {
+  auto options = foreign_vehicle();
+  options.checks.push_back(*zerometal::cli::parse_check("stays-operational"));
+  EXPECT_EQ(find_conflict(options),
+            "stays-operational needs the state of every ECU, and that of app is not known");
+}
+
 TEST(FindConflict, RejectsChecksThatCannotAllPass) {
   const auto conflict = [](const std::vector<std::string_view>& checks) {
     BootOptions options;

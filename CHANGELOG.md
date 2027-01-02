@@ -14,7 +14,13 @@ line, the file formats and the SDK.
   `configs/emergency-stop.json` have one each.
 - An ECU with `"external": true` in the vehicle file runs outside ZeroMetal, such as on a board connected to the CAN
   interface. `boot` does not start it, and takes its state from its heartbeats. `configs/external-brakes.json` has one.
+- An ECU with a `command` in the vehicle file is any program, which need not know ZeroMetal. It has a CAN `interface` of its
+  own, and a gateway, `zerometal-gateway`, forwards between it and the bus and injects faults. An external ECU can
+  have an `interface` too, and then faults. `id` is optional for both, and a vehicle without ids needs no safety ECU.
+- A run fails if a gateway lost a frame, got one of a kind that is not supported, or never got one from a program.
+- The event log has `frames_forwarded`, and `machine_stalled` if `boot` itself did not run for more than 50 ms.
 - CAN identifiers from `0x700` on are reserved for physical signals, which faults do not affect.
+  `FaultyTransport` takes another limit, for networks that use these identifiers.
 
 ## 0.1.0 - 2027-01-01
 

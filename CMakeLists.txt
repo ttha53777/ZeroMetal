@@ -29,6 +29,7 @@ include(FetchJson)
 
 add_subdirectory(src)
 add_subdirectory(ecus)
+add_subdirectory(gateway)
 add_subdirectory(cli)
 add_subdirectory(benchmarks)
 

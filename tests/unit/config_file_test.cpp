@@ -105,8 +105,10 @@ TEST(ParseConfig, ExplainsWhatIsWrong) {
 
 TEST(ParseConfig, ExplainsWhatIsWrongWithAnEcu) {
   const std::string one_safety =
-      R"(ecus: must have exactly one ECU with the controller "safety", and at least one other)";
-  const std::string either = R"(ecus[1]: must have exactly one of "controller", "program" and "external")";
+      R"(ecus: must have exactly one ECU with the controller "safety", and at least one other, )"
+      R"(unless none has an "id")";
+  const std::string either =
+      R"(ecus[1]: must have exactly one of "controller", "program", "command" and "external")";
   const std::string bad_id = "ecus[1].id: must be a whole number from 1 to 255";
   const std::string bad_name = "ecus[1].name: must be at most 32 letters, digits, '-' or '_'";
   const std::vector<std::pair<std::string, std::string>> cases{
@@ -157,6 +159,57 @@ TEST(ParseConfig, ReadsExternalEcus) {
             (EcuConfig{.name = "brakes", .id = EcuId{2}, .controller = "", .program = "", .external = true}));
 }
 
+TEST(ParseConfig, ReadsCommandsWithTheirInterfaces) {
+  const auto ecus =
+      parse_config(with_ecus(R"({"name": "a", "interface": "vcan1", "command": ["/bin/a", "-i", ""]},
+                                              {"name": "b", "interface": "can0", "external": true})"))
+          .vehicle.ecus;
+
+  ASSERT_EQ(ecus.size(), 2);
+  EXPECT_EQ(ecus[0], (EcuConfig{.name = "a",
+                                .id = {},
+                                .controller = "",
+                                .program = "",
+                                .command = {"/bin/a", "-i", ""},
+                                .interface = "vcan1"}));
+  EXPECT_EQ(
+      ecus[1],
+      (EcuConfig{
+          .name = "b", .id = {}, .controller = "", .program = "", .external = true, .interface = "can0"}));
+}
+
+TEST(ParseConfig, WatchesOnlyEcusWithAnId) {
+  const std::string command = R"({"name": "c", "interface": "vcan1", "command": ["c"])";
+  EXPECT_EQ(error_of(with_ecus(command + "}")), "");
+  EXPECT_EQ(
+      error_of(with_ecus(safety + R"(, {"name": "a", "id": 2, "controller": "braking"}, )" + command + "}")),
+      "");
+  EXPECT_EQ(error_of(with_ecus(safety + ", " + command + R"(, "id": 2})")), "");
+  // The safety ECU would have nobody to watch, and this one nobody to watch it.
+  EXPECT_NE(error_of(with_ecus(safety + ", " + command + "}")), "");
+  EXPECT_NE(error_of(with_ecus(command + R"(, "id": 2})")), "");
+}
+
+TEST(ParseConfig, ExplainsWhatIsWrongWithACommand) {
+  const std::vector<std::pair<std::string, std::string>> cases{
+      {R"({"name": "a", "command": ["a"]})", R"(ecus[0]: missing key "interface")"},
+      {R"({"name": "a", "interface": "vcan1", "command": []})", "ecus[0].command: must have a program"},
+      {R"({"name": "a", "interface": "vcan1", "command": "a"})", "ecus[0].command: must be an array"},
+      {R"({"name": "a", "interface": "vcan1", "command": [""]})",
+       "ecus[0].command[0]: must be a string that is not empty"},
+      {R"({"name": "a", "interface": "vcan1", "command": ["a", 1]})", "ecus[0].command[1]: must be a string"},
+      {R"({"name": "a", "interface": "", "command": ["a"]})",
+       "ecus[0].interface: must be a string that is not empty"},
+      {R"({"name": "a", "external": true})", R"(ecus[0]: must have an "id", an "interface" or both)"},
+      {R"({"name": "a", "program": "a"})", R"(ecus[0]: missing key "id")"},
+      {R"({"name": "a", "id": 1, "interface": "vcan1", "controller": "safety"})",
+       R"(ecus[0].interface: is only possible with "command" and "external")"},
+  };
+  for (const auto& [ecus, message] : cases) {
+    EXPECT_EQ(error_of(with_ecus(ecus)), message) << ecus;
+  }
+}
+
 TEST(ParseConfig, LocatesSyntaxErrors) {
   for (const std::string_view text : {"", "{", R"({"interface": "a",})", "{} {}", "{/* */}", "\xff"}) {
     EXPECT_TRUE(error_of(text).starts_with("parse error at line 1, column ")) << text << error_of(text);
@@ -196,15 +249,18 @@ TEST(LoadConfig, NamesTheFileInErrors) {
 TEST(LoadConfig, FindsProgramsRelativeToTheFile) {
   const auto path = std::filesystem::path{::testing::TempDir()} / "zerometal_programs_test.json";
   std::ofstream{path} << with_ecus(safety + R"(, {"name": "a", "id": 2, "program": "build/a"},
-                                                 {"name": "b", "id": 3, "program": "/opt/b"})");
+                                                 {"name": "b", "id": 3, "program": "/opt/b"},
+                                                 {"name": "c", "interface": "vcan1", "command": ["bin/c", "bin/d"]})");
   const auto ecus = load_config(path.string()).vehicle.ecus;
   std::filesystem::remove(path);
 
-  ASSERT_EQ(ecus.size(), 3U);
+  ASSERT_EQ(ecus.size(), 4U);
   EXPECT_EQ(ecus[0].program, "");
   EXPECT_EQ(ecus[1].controller, "");
   EXPECT_EQ(ecus[1].program, (std::filesystem::path{::testing::TempDir()} / "build/a").string());
   EXPECT_EQ(ecus[2].program, "/opt/b");
+  EXPECT_EQ(ecus[3].command, (std::vector<std::string>{
+                                 (std::filesystem::path{::testing::TempDir()} / "bin/c").string(), "bin/d"}));
 }
 
 TEST(ExampleConfigs, AreValid) {

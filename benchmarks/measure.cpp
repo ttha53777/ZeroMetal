@@ -120,9 +120,10 @@ std::vector<Duration> receive_latencies(SocketCanTransport& transport, std::size
   return latencies;
 }
 
-std::vector<Duration> measure_message_latency(const std::string& interface, std::size_t count) {
-  SocketCanTransport sender{interface};
-  SocketCanTransport receiver{interface};
+std::vector<Duration> measure_message_latency(const std::string& from, const std::string& to,
+                                              std::size_t count) {
+  SocketCanTransport sender{from};
+  SocketCanTransport receiver{to};
   auto latencies = std::async(std::launch::async, [&] { return receive_latencies(receiver, count); });
   for (std::size_t i = 0; i < count; ++i) {
     if (!sender.send(timestamped_frame())) {
@@ -131,6 +132,26 @@ std::vector<Duration> measure_message_latency(const std::string& interface, std:
     std::this_thread::sleep_for(1ms);
   }
   return latencies.get();
+}
+
+/// The latency from one ECU to another if both have a gateway, and so an interface of their own.
+std::vector<Duration> measure_gateway_latency(const std::string& bus, const std::string& from,
+                                              const std::string& to, std::size_t count) {
+  const auto gateway = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "zerometal-gateway";
+  SocketCanTransport probe_sender{from};
+  SocketCanTransport probe_receiver{to};
+  Runtime runtime{{{.name = "from", .executable = gateway, .arguments = {from, bus}},
+                   {.name = "to", .executable = gateway, .arguments = {to, bus}}}};
+  const auto deadline = monotonic_now() + time_limit;
+  while (!probe_receiver.receive()) {
+    if (monotonic_now() >= deadline || !probe_sender.send(CanFrame{})) {
+      throw std::runtime_error{"the gateways do not forward"};
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+  auto latencies = measure_message_latency(from, to, count);
+  runtime.shutdown(grace_period);
+  return latencies;
 }
 
 // Scheduling jitter
@@ -220,15 +241,24 @@ void print_row(std::string_view name, const std::vector<Duration>& samples) {
   std::cout << " | " << std::setw(7) << summary.count << " |\n" << std::flush;
 }
 
-void measure(const std::string& interface, const SampleCounts& counts) {
+/// Measures the latency through gateways only if there are two more interfaces for it.
+void measure(const std::string& interface, const std::vector<std::string>& ecu_interfaces,
+             const SampleCounts& counts) {
   print_environment();
-  const auto latencies = measure_message_latency(interface, counts.messages);
+  const auto latencies = measure_message_latency(interface, interface, counts.messages);
   print_row("Message latency", latencies);
+  auto lost = counts.messages - latencies.size();
+  if (!ecu_interfaces.empty()) {
+    const auto forwarded =
+        measure_gateway_latency(interface, ecu_interfaces.at(0), ecu_interfaces.at(1), counts.messages);
+    print_row("Through two gateways", forwarded);
+    lost += counts.messages - forwarded.size();
+  }
   print_row("Scheduling jitter", measure_jitter(interface, counts.cycles));
   const auto detection = measure_detection(interface, counts.faults);
   print_row("Fault detection latency", detection.latencies);
-  std::cout << "\nMessages lost: " << counts.messages - latencies.size()
-            << "\nFalse alarms before the fault: " << detection.false_alarms << '\n';
+  std::cout << "\nMessages lost: " << lost << "\nFalse alarms before the fault: " << detection.false_alarms
+            << '\n';
 }
 
 }  // namespace
@@ -236,12 +266,18 @@ void measure(const std::string& interface, const SampleCounts& counts) {
 int main(int argc, char** argv) {
   try {
     const std::span arguments{argv, static_cast<std::size_t>(argc)};
-    const bool is_quick = arguments.size() == 3 && std::string_view{arguments[2]} == "--quick";
-    if (arguments.size() != 2 && !is_quick) {
-      std::cerr << "Usage: zerometal-measure <can-interface> [--quick]\n";
+    std::vector<std::string> interfaces(arguments.begin() + 1, arguments.end());
+    const bool is_quick = !interfaces.empty() && interfaces.back() == "--quick";
+    if (is_quick) {
+      interfaces.pop_back();
+    }
+    constexpr std::size_t with_gateways = 3;
+    if (interfaces.size() != 1 && interfaces.size() != with_gateways) {
+      std::cerr << "Usage: zerometal-measure <can-interface> [<interface of an ECU> <interface of another>]\n"
+                   "                         [--quick]\n";
       return 2;
     }
-    measure(arguments[1], is_quick ? quick : full);
+    measure(interfaces.front(), {interfaces.begin() + 1, interfaces.end()}, is_quick ? quick : full);
     return 0;
   } catch (const std::exception& error) {
     std::fputs("zerometal-measure: ", stderr);

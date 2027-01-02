@@ -15,6 +15,6 @@ if [[ ${1:-} == --check ]]; then
   mode=(--dry-run --Werror)
 fi
 
-find benchmarks cli ecus examples include src tests \
+find benchmarks cli ecus examples gateway include src tests \
   -name build -prune -o -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 |
   xargs -0 "${clang_format}" "${mode[@]}"

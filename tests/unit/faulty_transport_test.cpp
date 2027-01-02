@@ -233,4 +233,19 @@ TEST(FaultyTransport, DoesNotAffectPhysicalSignals) {
   EXPECT_EQ(peer.receive(), std::nullopt);
 }
 
+TEST(FaultyTransport, AffectsEveryIdentifierIfNoneIsExempt) {
+  InMemoryBus bus;
+  InMemoryTransport peer{bus, 4};
+  InMemoryTransport inner{bus, 4};
+  FaultyTransport transport{inner, 1, std::nullopt, CanFrame::max_id + 1};
+  EXPECT_TRUE(transport.send(frame_with_id(0x702)));
+  EXPECT_EQ(peer.receive(), frame_with_id(0x702));
+
+  transport.inject({.kind = FaultKind::mute, .time = {}});
+  for (const auto id : {0x700U, 0x702U, CanFrame::max_id}) {
+    EXPECT_TRUE(transport.send(frame_with_id(id)));
+    EXPECT_EQ(peer.receive(), std::nullopt);
+  }
+}
+
 }  // namespace

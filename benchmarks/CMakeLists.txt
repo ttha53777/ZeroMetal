@@ -16,6 +16,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(zerometal-measure PRIVATE zerometal_benchmark_summary zerometal_ecus zerometal::runtime
                                                   zerometal_warnings Threads::Threads)
   target_compile_definitions(zerometal-measure PRIVATE ZEROMETAL_BUILD_TYPE="$<CONFIG>")
-  add_dependencies(zerometal-measure zerometal-braking zerometal-propulsion zerometal-safety)
+  add_dependencies(zerometal-measure zerometal-braking zerometal-gateway zerometal-propulsion zerometal-safety)
   zerometal_enable_static_analysis(zerometal-measure)
 endif()

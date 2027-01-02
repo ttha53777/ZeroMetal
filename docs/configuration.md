@@ -38,7 +38,8 @@ Every key of the outer object is optional. What is left out has the same value a
 
 Times are strings with a whole number and a unit, `ms` or `s`.
 
-Each entry of `ecus` needs a `name`, an `id` and exactly one of `controller`, `program` and `external`:
+Each entry of `ecus` needs a `name` and exactly one of `controller`, `program`, `command` and `external`. With the first two it
+needs an `id`, and with `command` an `interface`; `external` needs at least one of these:
 
 | Key          | Value                                                                            |
 |--------------|----------------------------------------------------------------------------------|
@@ -46,10 +47,12 @@ Each entry of `ecus` needs a `name`, an `id` and exactly one of `controller`, `p
 | `id`         | 1 to 255. Its heartbeats have the CAN identifier `0x100` + `id`                  |
 | `controller` | A bundled controller: `safety`, `braking`, `propulsion` or [`plant`](architecture.md#driving) |
 | `program`    | The path of a [custom program](#custom-programs), relative to the file           |
+| `command`    | The path, relative to the file, and the arguments of [any program](#programs-that-do-not-know-zerometal) |
 | `external`   | `true` for an [external ECU](#external-ecus), which `boot` does not start         |
+| `interface`  | The CAN interface of this ECU alone, with `command` or `external`                 |
 
-Names and ids must be unique. Exactly one ECU has the controller `safety`, and there is at least one other.
-The safety ECU watches all the others, and each of them watches the safety ECU.
+Names, ids and interfaces must be unique. If any ECU has an `id`, exactly one has the controller `safety`, and there is at least
+one other with an `id`. The safety ECU watches all the others that have one, and each of them watches the safety ECU.
 
 A short heartbeat timeout detects a loss sooner but leaves less room for scheduling delays; see
 [measurements.md](measurements.md) for the jitter on one machine.
@@ -73,6 +76,7 @@ as `12.5m`.
   the one that crashed, or of the [plant](architecture.md#driving).
 - `stops-within` needs a plant. It passes if the vehicle stopped before the driver braked, as it does when an earlier
   fault leads to the safe state.
+- `safe-state-within` and `stays-operational` are refused if an ECU has no `id`, as its state is not known.
 - States come from the reports of the ECUs, which `ecu_main` sends. A [custom program](#custom-programs) that does not
   use it reports none, so both checks of states fail.
 
@@ -114,6 +118,45 @@ It starts in the directory in which `boot` was run. Like the bundled ECUs, it is
 
 A custom program cannot replace the safety ECU, and cannot be given further arguments.
 
+## Programs that do not know ZeroMetal
+
+An ECU with a `command` is any Linux program that uses SocketCAN, started with exactly the arguments given. This vehicle has two
+nodes of [CANopenLinux](https://github.com/CANopenNode/CANopenLinux), the second of which falls silent:
+
+```json
+{
+  "interface": "vcan0",
+  "ecus": [
+    { "name": "monitor", "interface": "vcan1", "command": ["canopend", "vcan1", "-i", "1", "-s", "monitor-"] },
+    { "name": "drive",   "interface": "vcan2", "command": ["canopend", "vcan2", "-i", "2", "-s", "drive-"] }
+  ],
+  "duration": "5s",
+  "faults": ["mute:drive@2s"]
+}
+```
+
+Each has a CAN interface of its own, which the program must be told in its arguments unless it knows it. Create them first, with
+`sudo scripts/setup-vcan.sh vcan1` and so on. `boot` starts a gateway for each, which forwards everything between that interface
+and the bus, here `vcan0`. Recordings, `trace` and the other ECUs see the bus. To see what a program itself sends, before
+faults, use `zerometal trace --interface vcan1`.
+
+- All [faults](architecture.md#fault-injection) work except `overrun`. They affect every identifier that the program sends. `freeze`
+  also repeats its heartbeats, unless it has an `id`. Times count from the start of the gateway, just before that of the ECUs.
+- The path is not searched for in `PATH`. The program starts in the directory in which `boot` was run, with an empty standard input. It is
+  asked to stop with `SIGTERM`, which may end it, and killed after one second.
+- Give it an `id` only if it sends [heartbeats of ZeroMetal](roadmap.md#protocol-and-timing). The safety ECU then watches it.
+- Identifiers of other protocols can mean something else to ZeroMetal: `0x101` to `0x1FF` are heartbeats and `0x010` is a safe-state
+  request. That matters only if the vehicle also has ECUs with an `id`; the identifiers must then not overlap.
+- Nothing else may send on these interfaces. `boot` listens for 100 ms and refuses to start if it hears something.
+
+The run fails, whatever the checks say, if it cannot be trusted:
+
+- A gateway ended early or lost a frame, because a queue was full.
+- The program sent extended, remote or CAN FD frames. They are not supported and are not forwarded.
+- The program never sent a frame.
+
+There are no checks on the frames of such programs yet. Look at a recording, or at the exit status of a program.
+
 ## External ECUs
 
 An ECU with `"external": true` runs somewhere else, such as on a board connected to the CAN interface. `boot` does not
@@ -134,11 +177,13 @@ zerometal-braking vcan0 --id 2 --name brakes --monitor 1
 
 What is different for an external ECU:
 
-- It must send heartbeats with its `id`, in the format given in the [roadmap](roadmap.md#protocol-and-timing), more
+- If it has an `id`, it must send heartbeats with it, in the format given in the [roadmap](roadmap.md#protocol-and-timing), more
   often than the heartbeat timeout.
 - It must be heard within `timeouts.startup`. Choose one that leaves time to switch it on. It can also run
   before `boot` starts, if it waits that long for the safety ECU.
-- Faults cannot be injected into it, but they can be into the ECUs around it.
+- Faults can be injected into it only if it has an `interface` of its own, for example `can0` while the bus is `vcan0`. A gateway
+  then forwards, as [above](#programs-that-do-not-know-zerometal). It cannot be crashed. Without an interface, faults can only be
+  injected into the ECUs around it.
 - Its state is the one in its heartbeats, so the event log and [checks](#checks) know it up to one heartbeat period
   late. There is no `ecu_started`, `ecu_ended`, timing or [capture](architecture.md#replay) of it.
 - It does not affect the exit status of `boot`, except through checks. `boot` ends when every ECU that it started has.

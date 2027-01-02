@@ -2,8 +2,6 @@
 
 #include <stdexcept>
 
-#include "zerometal/physical_signal.hpp"
-
 namespace zerometal {
 namespace {
 
@@ -16,8 +14,11 @@ CanFrame truncate(const CanFrame& frame) {
 }  // namespace
 
 FaultyTransport::FaultyTransport(Transport& transport, std::uint32_t seed,
-                                 std::optional<std::uint32_t> never_frozen_id)
-    : transport_{&transport}, random_{seed}, never_frozen_id_{never_frozen_id} {
+                                 std::optional<std::uint32_t> never_frozen_id, std::uint32_t first_exempt_id)
+    : transport_{&transport},
+      random_{seed},
+      never_frozen_id_{never_frozen_id},
+      first_exempt_id_{first_exempt_id} {
   delayed_.reserve(max_delayed_frames);
 }
 
@@ -59,7 +60,7 @@ std::optional<TimePoint> FaultyTransport::next_release() const noexcept {
 }
 
 bool FaultyTransport::send(const CanFrame& frame) {
-  if (is_physical_signal(frame)) {
+  if (frame.id() >= first_exempt_id_) {
     return transport_->send(frame);
   }
   // Checked first, so that a frame that is refused and sent again is not put to chance twice.

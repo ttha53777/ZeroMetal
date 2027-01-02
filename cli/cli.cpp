@@ -162,6 +162,9 @@ std::optional<int> parse_options(std::span<const std::string_view> args, BootOpt
     options.duration.reset();
     options.faults.clear();
     options.checks.clear();
+    for (auto& ecu : options.vehicle.ecus) {
+      ecu.interface.clear();  // So that --interface can name it, to see what the ECU itself sends.
+    }
   }
   for (const auto given = rest; !rest.empty(); rest = rest.subspan(2)) {
     const auto option = rest.front();

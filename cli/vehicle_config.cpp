@@ -7,7 +7,7 @@
 namespace zerometal::cli {
 
 std::string name_of(EcuId id, const VehicleConfig& vehicle) {
-  const auto ecu = std::ranges::find(vehicle.ecus, id, &EcuConfig::id);
+  const auto ecu = std::ranges::find(vehicle.ecus, std::optional{id}, &EcuConfig::id);
   return ecu != vehicle.ecus.end() ? ecu->name : "ECU " + std::to_string(static_cast<unsigned int>(id));
 }
 

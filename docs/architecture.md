@@ -29,6 +29,7 @@ not restart an ECU that ends.
 | ECU SDK       | `src/ecu`            | Messages, periodic execution, heartbeats, process entry point | Implemented |
 | Bundled ECUs  | `ecus`               | Braking, propulsion, safety and plant controllers and executables | Implemented |
 | Safety        | `src/safety`         | Health monitoring and the safety state machine      | Implemented |
+| Gateway       | `gateway`            | Connects a program or board that does not know ZeroMetal, and injects its faults | Implemented; see [0006](design-decisions/0006-gateway.md) |
 | Runtime       | `src/runtime`        | Process launch, supervision, shutdown               | Implemented |
 | Fault         | `src/fault`          | Fault descriptions; transport decorator that injects communication faults | Implemented |
 | Observability | `src/observability`  | Percentiles of cycle times in fixed memory | Implemented; recording, tracing and the event log are in `cli`, `src/transport` and `src/ecu` |
@@ -154,12 +155,14 @@ name, `ecu`.
 | Event                  | Other values       | Meaning and time                                                |
 |------------------------|--------------------|-----------------------------------------------------------------|
 | `run_started`          | `interface`        | `boot` is about to start the ECUs                               |
-| `ecu_started`          | `id`, `program`, `process` | The same moment; `process` is the process identifier    |
+| `ecu_started`          | `id` if it has one, `program`, `process` | The same moment; `process` is the process identifier    |
 | `state_entered`        | `state`            | An ECU is `starting`, `operational` or in its `safe state`      |
 | `fault_injected`       | `fault`            | A fault took effect, such as `drop=30%`                         |
 | `deadlines_missed`     | `count`, `total`   | `count` more since the last such event, `total` since the start |
 | `safe_state_requested` | `cause`            | `ecu` is the one at fault. The time is that of the frame on the bus |
 | `ecu_ended`            | `signal` or `status` | The process ended. The time is when `boot` noticed            |
+| `frames_forwarded`     | `from_ecu`, `to_ecu`, `lost`, `unsupported` | What the gateway of an ECU has handled in the whole run. Logged at its end |
+| `machine_stalled`      | `duration_ms`      | `boot` did not run for this long, more than 50 ms, and the ECUs probably did not either. The time is when it ran again |
 | `driver_braked`        | `speed_mm_per_s`, `distance_mm` | The [driver](#driving) began to brake                |
 | `vehicle_stopped`      | `distance_mm`, `braking_distance_mm` | The vehicle stands. The second value, since the driver began to brake, is missing if that was not before |
 | `cycles_timed`         | `cycles`, `start_delay_us`, `duration_us` | The [timing](#execution-timing) of an ECU that ended, as it last reported it. Follows `ecu_ended` |

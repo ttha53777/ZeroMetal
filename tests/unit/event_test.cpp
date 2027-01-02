@@ -12,6 +12,22 @@ using cli::format_event;
 
 constexpr LogTime time{1436509052249713us};
 
+TEST(FormatEvent, DescribesEcusWithAGateway) {
+  EXPECT_EQ(
+      format_event({.time = time,
+                    .ecu = "app",
+                    .content = cli::EcuStarted{.id = {}, .program = "/bin/a", .process = 42}}),
+      R"({"time":1436509052.249713,"event":"ecu_started","ecu":"app","program":"/bin/a","process":42})");
+  EXPECT_EQ(
+      format_event({.time = time,
+                    .ecu = "app",
+                    .content = ForwardedFrames{.from_ecu = 1, .to_ecu = 2, .lost = 3, .unsupported = 4}}),
+      R"({"time":1436509052.249713,"event":"frames_forwarded","ecu":"app","from_ecu":1,"to_ecu":2,"lost":3,)"
+      R"("unsupported":4})");
+  EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::MachineStalled{203456us}}),
+            R"({"time":1436509052.249713,"event":"machine_stalled","duration_ms":203})");
+}
+
 TEST(FormatEvent, HasOneFormPerEvent) {
   EXPECT_EQ(format_event({.time = time, .ecu = "", .content = cli::RunStarted{"vcan0"}}),
             R"({"time":1436509052.249713,"event":"run_started","interface":"vcan0"})");

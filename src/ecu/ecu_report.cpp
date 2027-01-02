@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cstddef>
 
 namespace zerometal {
 namespace {
@@ -11,6 +12,7 @@ constexpr std::string_view state_prefix = "state ";
 constexpr std::string_view fault_prefix = "fault ";
 constexpr std::string_view missed_deadlines_prefix = "missed-deadlines ";
 constexpr std::string_view timing_prefix = "timing ";
+constexpr std::string_view forwarded_prefix = "forwarded ";
 
 struct Formatter {
   std::string operator()(EcuState state) const { return std::string{state_prefix}.append(to_string(state)); }
@@ -26,6 +28,11 @@ struct Formatter {
       }
     }
     return text;
+  }
+  std::string operator()(const ForwardedFrames& frames) const {
+    return std::string{forwarded_prefix} + std::to_string(frames.from_ecu) + ' ' +
+           std::to_string(frames.to_ecu) + ' ' + std::to_string(frames.lost) + ' ' +
+           std::to_string(frames.unsupported);
   }
 };
 
@@ -76,6 +83,23 @@ std::optional<CycleTiming> parse_timing(std::string_view text) {
                                   .max = microseconds{duration_max}}};
 }
 
+/// Parses four numbers separated by single spaces.
+std::optional<ForwardedFrames> parse_forwarded(std::string_view text) {
+  std::array<std::uint64_t, 4> values{};
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    const auto space = text.find(' ');
+    const auto number = parse_number<std::uint64_t>(text.substr(0, space));
+    const bool is_last = i + 1 == values.size();
+    if (!number || is_last != (space == std::string_view::npos)) {
+      return std::nullopt;
+    }
+    values.at(i) = *number;
+    text.remove_prefix(is_last ? text.size() : space + 1);
+  }
+  const auto [from_ecu, to_ecu, lost, unsupported] = values;
+  return ForwardedFrames{.from_ecu = from_ecu, .to_ecu = to_ecu, .lost = lost, .unsupported = unsupported};
+}
+
 /// Makes a report of a parsed value, if there is one.
 template <typename Content>
 std::optional<EcuReport> report_of(LogTime time, const std::optional<Content>& content) {
@@ -109,6 +133,9 @@ std::optional<EcuReport> parse_report(std::string_view text) {
   }
   if (content.starts_with(timing_prefix)) {
     return report_of(time, parse_timing(content.substr(timing_prefix.size())));
+  }
+  if (content.starts_with(forwarded_prefix)) {
+    return report_of(time, parse_forwarded(content.substr(forwarded_prefix.size())));
   }
   return std::nullopt;
 }

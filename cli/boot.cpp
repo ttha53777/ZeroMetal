@@ -1,15 +1,19 @@
+#include <net/if.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <iomanip>
+#include <list>
 #include <optional>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -37,34 +41,65 @@ using std::chrono::steady_clock;
 /// Writes one line in a single call, because the ECUs write to the same terminal.
 void log(std::ostream& err, const std::string& message) { err << "zerometal: " + message + "\n"; }
 
-/// Listens for a few heartbeat periods, ignoring external ECUs, which may run already. Throws
-/// std::system_error if the interface is unusable.
-bool has_ecus(const std::string& interface, const VehicleConfig& vehicle) {
+/// Explains which interface of an ECU is missing.
+void require_interfaces(const VehicleConfig& vehicle) {
+  for (const auto& ecu : vehicle.ecus) {
+    if (!ecu.interface.empty() && ::if_nametoindex(ecu.interface.c_str()) == 0) {
+      throw std::runtime_error{"the interface " + ecu.interface + " of " + ecu.name +
+                               " does not exist; if it is to be a virtual one, create it with: sudo "
+                               "scripts/setup-vcan.sh " +
+                               ecu.interface};
+    }
+  }
+}
+
+/// Listens for a few heartbeat periods for ECUs that `boot` has not started. Returns an interface that has
+/// some. External ones may run already. Throws std::system_error if an interface is unusable.
+std::optional<std::string> find_running_ecus(const std::string& interface, const VehicleConfig& vehicle) {
   constexpr std::chrono::milliseconds listening_time{100};
   constexpr std::chrono::milliseconds poll_interval{1};
 
   SocketCanTransport bus{interface};
+  // Nobody else is to use the interfaces of programs that do not know ZeroMetal, or the bus if it only has
+  // them.
+  std::list<std::pair<std::string, SocketCanTransport>> silent;
+  const bool has_ids =
+      std::ranges::any_of(vehicle.ecus, [](const EcuConfig& ecu) { return ecu.id.has_value(); });
+  for (const auto& ecu : vehicle.ecus) {
+    if (!ecu.command.empty()) {
+      silent.emplace_back(std::piecewise_construct, std::forward_as_tuple(ecu.interface),
+                          std::forward_as_tuple(ecu.interface, SocketCanTransport::Timestamps::off,
+                                                SocketCanTransport::UnsupportedFrames::count));
+    }
+  }
   const TimePoint start = steady_clock::now();
   ObservedTime time{start, ecus::safety_timeouts.max_step};
   while (time.advance(steady_clock::now()) < start + listening_time) {
+    for (auto& [name, connection] : silent) {
+      if (connection.receive() || connection.unsupported_count() > 0) {
+        return name;
+      }
+    }
     const auto frame = bus.receive();
     if (!frame) {
       std::this_thread::sleep_for(poll_interval);
+    } else if (!has_ids) {
+      return interface;
     } else if (const auto heartbeat = decode_heartbeat(*frame)) {
-      const auto ecu = std::ranges::find(vehicle.ecus, heartbeat->sender, &EcuConfig::id);
+      const auto ecu = std::ranges::find(vehicle.ecus, std::optional{heartbeat->sender}, &EcuConfig::id);
       if (ecu == vehicle.ecus.end() || !ecu->external) {
-        return true;
+        return interface;
       }
     }
   }
-  return false;
+  return std::nullopt;
 }
 
 /// Tells the user what `boot` expects of the ECUs that it does not start.
 void announce_external_ecus(const VehicleConfig& vehicle, std::ostream& err) {
   for (const auto& ecu : vehicle.ecus) {
-    if (ecu.external) {
-      const auto heartbeat = encode(Heartbeat{.sender = ecu.id, .state = EcuState::starting, .sequence = 0});
+    if (ecu.external && ecu.id) {
+      const auto heartbeat = encode(Heartbeat{.sender = *ecu.id, .state = EcuState::starting, .sequence = 0});
       std::ostringstream text;
       text << ecu.name << " is external: expecting its heartbeats, with CAN identifier 0x" << std::hex
            << std::uppercase << heartbeat.id() << ", within " << format_duration(vehicle.timeouts.startup);
@@ -192,14 +227,34 @@ std::vector<Event> evaluate(const std::vector<Check>& checks, const CheckMonitor
   return events;
 }
 
+/// Notices when `boot` does not run for much longer than it meant to sleep. The ECUs then probably did not
+/// run either, and what they did late says nothing about them.
+class StallMonitor {
+ public:
+  explicit StallMonitor(TimePoint start) : last_{start} {}
+
+  /// Called in every step of a loop that should take about `expected`.
+  std::optional<Event> step(TimePoint now, Duration expected) {
+    constexpr std::chrono::milliseconds limit{50};
+    const auto excess = now - std::exchange(last_, now) - expected;
+    return excess > limit
+               ? std::optional{Event{.time = log_time_now(), .ecu = {}, .content = MachineStalled{excess}}}
+               : std::nullopt;
+  }
+
+ private:
+  TimePoint last_;
+};
+
 }  // namespace
 
 int boot(const BootOptions& options, std::ostream& err) {
   constexpr std::chrono::milliseconds poll_interval{10};
 
   // The heartbeats of a second vehicle would hide the loss of an ECU.
-  if (has_ecus(options.interface, options.vehicle)) {
-    log(err, "ECUs are already running on " + options.interface);
+  require_interfaces(options.vehicle);
+  if (const auto interface = find_running_ecus(options.interface, options.vehicle)) {
+    log(err, "ECUs are already running on " + *interface);
     return exit_failure;
   }
 
@@ -217,11 +272,20 @@ int boot(const BootOptions& options, std::ostream& err) {
   log(err, "running on " + options.interface + (options.duration ? "" : ", press Ctrl-C to stop"));
   announce_external_ecus(options.vehicle, err);
 
+  StallMonitor stalls{start};
   std::vector<ControlRequest> shutdown_requests;
   while (!stop_requested() && shutdown_requests.empty() && vehicle.any_running()) {
-    const Duration now = steady_clock::now() - start;
+    const auto time = steady_clock::now();
+    const Duration now = time - start;
     vehicle.update(now);
     auto events = collect_events(vehicle, bus, err);
+    if (const auto stall = stalls.step(time, poll_interval)) {
+      const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::get<MachineStalled>(stall->content).duration);
+      log(err, "this machine stalled for " + std::to_string(duration.count()) +
+                   " ms, which can affect the result");
+      events.push_back(*stall);
+    }
     std::ranges::for_each(events, [&](const Event& event) { monitor.observe(event); });
     files.update(std::move(events));
     if (server) {
